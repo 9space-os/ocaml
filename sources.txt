@@ -1,0 +1,2 @@
+# name	url	sha256 (GitHub release asset; no signature is published)
+ocaml	https://github.com/ocaml/ocaml/releases/download/5.5.2/ocaml-5.5.2.tar.gz

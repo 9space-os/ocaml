@@ -1,0 +1,111 @@
+From 4e1b86cf98fb763356177ee0840bc978e92ffa6f Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 20 Dec 2026 16:28:58 +0100
+Subject: [PATCH] Plan 9 (9space): amd64, arm64, riscv64 targets
+
+configure.ac: x86_64-*-plan9*, aarch64-*-plan9*, riscv64-*-plan9* with
+system plan9 and the native backends; PTHREAD_LIBS empty there (APE's
+libap has the threads; AX_PTHREAD would judge them by the build machine's
+conventions). configure: the same change, carried over by
+scripts/regen-configure.sh (the release's Autoconf 2.71 output kept).
+
+runtime/unix.c: memory reserved with mmap(PROT_NONE) and committed with
+mprotect, as on Cygwin: APE's mmap ignores MAP_FIXED, its mprotect sets
+the pages' rights (segprot(2)).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configure      | 10 ++++++++++
+ configure.ac   | 10 ++++++++++
+ runtime/unix.c |  8 +++++---
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/configure b/configure
+index 3ffe567..e8622fd 100755
+--- a/configure
++++ b/configure
+@@ -19085,6 +19085,12 @@ fi ;; #(
+     has_native_backend=yes; arch=riscv; model=riscv64; system=linux ;; #(
+   x86_64-*-gnu*) :
+     has_native_backend=yes; arch=amd64; system=gnu ;; #(
++  x86_64-*-plan9*) :
++    has_native_backend=yes; arch=amd64; system=plan9 ;; #(
++  aarch64-*-plan9*) :
++    has_native_backend=yes; arch=arm64; system=plan9 ;; #(
++  riscv64-*-plan9*) :
++    has_native_backend=yes; arch=riscv; model=riscv64; system=plan9 ;; #(
+   aarch64-*-none|arm64-*-none|aarch64-*-elf*|arm64-*-elf*) :
+     has_native_backend=yes; arch=arm64; system=none ;; #(
+   powerpc64le*-*-none|powerpc64le*-*-elf*) :
+@@ -22681,6 +22687,10 @@ fi
+      PTHREAD_LIBS="-l:libpthread.a $link_gcc_eh" ;; #(
+   *-pc-windows) :
+     PTHREAD_LIBS='' ;; #(
++  *-*-plan9*) :
++    # APE's libap has the threads, with no flags; AX_PTHREAD would judge
++    # them by the build machine's conventions (_REENTRANT on a Linux host)
++    PTHREAD_LIBS='' ;; #(
+   *) :
+ 
+ 
+diff --git a/configure.ac b/configure.ac
+index e127823..17dedba 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -1741,6 +1741,12 @@ AS_CASE([$target],
+     [has_native_backend=yes; arch=riscv; model=riscv64; system=linux],
+   [x86_64-*-gnu*],
+     [has_native_backend=yes; arch=amd64; system=gnu],
++  [x86_64-*-plan9*],
++    [has_native_backend=yes; arch=amd64; system=plan9],
++  [aarch64-*-plan9*],
++    [has_native_backend=yes; arch=arm64; system=plan9],
++  [riscv64-*-plan9*],
++    [has_native_backend=yes; arch=riscv; model=riscv64; system=plan9],
+   [aarch64-*-none|arm64-*-none|aarch64-*-elf*|arm64-*-elf*],
+     [has_native_backend=yes; arch=arm64; system=none],
+   [powerpc64le*-*-none|powerpc64le*-*-elf*],
+@@ -2709,6 +2715,10 @@ AS_CASE([$target],
+      PTHREAD_LIBS="-l:libpthread.a $link_gcc_eh"],
+   [*-pc-windows],
+     [PTHREAD_LIBS=''],
++  [*-*-plan9*],
++    # APE's libap has the threads, with no flags; AX_PTHREAD would judge
++    # them by the build machine's conventions (_REENTRANT on a Linux host)
++    [PTHREAD_LIBS=''],
+   [AX_PTHREAD(
+     [
+     # The two following lines add flags and libraries for pthread to the
+diff --git a/runtime/unix.c b/runtime/unix.c
+index eece04e..f197712 100644
+--- a/runtime/unix.c
++++ b/runtime/unix.c
+@@ -468,7 +468,7 @@ void caml_init_os_params(void)
+   return;
+ }
+ 
+-#ifndef __CYGWIN__
++#if !defined(__CYGWIN__) && !defined(__plan9__)
+ 
+ void *caml_plat_mem_map(uintnat size, int reserve_only)
+ {
+@@ -499,7 +499,9 @@ static void* map_fixed(void* mem, uintnat size, int prot)
+    allocation granularity of the underlying Windows VirtualAlloc call to ensure
+    alignment (since on Windows it is not possible to trim the region). Commit
+    done using mprotect, since Cygwin's mmap doesn't implement the required
+-   functions for committing using mmap. */
++   functions for committing using mmap.
++   Plan 9 (APE) the same way: its mmap ignores MAP_FIXED, its mprotect sets
++   the pages' rights (segprot(2)), PROT_NONE included. */
+ 
+ void *caml_plat_mem_map(uintnat size, int reserve_only)
+ {
+@@ -522,7 +524,7 @@ static void* map_fixed(void* mem, uintnat size, int prot)
+   }
+ }
+ 
+-#endif /* !__CYGWIN__ */
++#endif /* !__CYGWIN__ && !__plan9__ */
+ 
+ void* caml_plat_mem_commit(void* mem, uintnat size)
+ {
