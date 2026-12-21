@@ -6,8 +6,12 @@
 #   cross: the cross compiler Linux -> $objtype, from ocaml/ (branch plan9), in
 #          build/$objtype/cross: ocamlopt and ocamlc whose programs run on 9space,
 #          linked by toolchain/gcc's cross gcc (GCC_DIR) against the tree's APE
+#   native: ocamlopt itself as a 9space program, in build/$objtype/native: the
+#          target libraries of the cross stage (their .cmxa/.cmi, uncompressed)
+#          linked by the cross ocamlopt; on 9front it assembles and links with
+#          $objtype-gcc (bind -a /$objtype/gnu/bin /bin, toolchain/gcc's native gcc)
 # A stage's log is logs/$objtype-STAGE.log (host: logs/host.log).
-# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross...
+# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native...
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# GCC_DIR, ...
@@ -31,7 +35,7 @@ host() {
 	mkdir -p "$b/src"
 	tar -xzf "$ARCHIVE" -C "$b/src" --strip-components=1
 	(cd "$b/src" &&
-	 ./configure --prefix="$HOSTINST" --disable-ocamldoc &&
+	 ./configure --prefix="$HOSTINST" --disable-ocamldoc --without-zstd &&
 	 make -j"$J" && make install) > "$TOP/logs/host.log" 2>&1 ||
 		{ echo "build.sh host: failed, logs/host.log" >&2; exit 1; }
 	echo "build.sh host: $HOSTINST ($("$HOSTINST/bin/ocamlopt" -version))"
@@ -50,16 +54,52 @@ cross() {
 	rm -rf "$b/cross"
 	(export PATH=$HOSTINST/bin:$GCC_DIR/build/$A/cross/bin:$PATH
 	 cd "$b/src" &&
-	 ./configure --prefix="$b/cross" --target=$T --disable-ocamldoc --disable-debugger &&
+	 ./configure --prefix="$b/cross" --target=$T --disable-ocamldoc --disable-debugger --without-zstd &&
 	 make crossopt -j"$J" && make installcross) > "$log" 2>&1 ||
 		{ echo "build.sh cross: failed, $log" >&2; exit 1; }
 	echo "build.sh cross: $b/cross ($T)"
 }
 
-[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross..." >&2; exit 1; }
+native() {
+	local b=$TOP/build/$A log=$TOP/logs/$A-native.log
+	[ -x "$b/cross/bin/ocamlopt.opt" ] ||
+		{ echo "build.sh native: no cross compiler, run build.sh cross" >&2; exit 1; }
+	# the target libraries in src were compiled by the cross ocamlopt for $T (their
+	# .cmi are uncompressed, --without-zstd); linking them with the cross ocamlopt
+	# produces ocamlopt and ocamlc as 9space programs. -nostdlib with the explicit
+	# -I, and -set-runtime-default: the standard library the compiler finds is
+	# /$objtype/ocaml/lib, where scripts/install.sh puts it (the build machine's
+	# path, which -set-runtime-default replaces, would not exist on 9front).
+	# Linking an executable assembles caml_startup with the cross ocamlopt's C compiler
+	# ($T-gcc), so that must be on the build machine's PATH (toolchain/gcc's cross bin).
+	local inc=(-nostdlib
+		-I ./stdlib -I otherlibs/dynlink -I utils -I parsing -I typing -I bytecomp
+		-I file_formats -I lambda -I middle_end -I middle_end/closure
+		-I middle_end/flambda -I middle_end/flambda/base_types -I asmcomp -I driver
+		-I toplevel -I tools -I runtime -I otherlibs/str -I otherlibs/systhreads
+		-I otherlibs/unix -I otherlibs/runtime_events)
+	local stdlib=(-set-runtime-default "standard_library_default=/$A/ocaml/lib/ocaml")
+	local strip=$GCC_DIR/build/$A/cross/bin/$T-strip
+	mkdir -p "$b/native/bin"
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlopt" \
+		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamloptcomp.cmxa driver/optmain.cmx) \
+		> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlc" \
+		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamlbytecomp.cmxa driver/main.cmx) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	"$strip" "$b/native/bin/ocamlopt"
+	"$strip" "$b/native/bin/ocamlc"
+	echo "build.sh native: $b/native/bin/ocamlopt $b/native/bin/ocamlc"
+}
+
+[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native..." >&2; exit 1; }
 for s; do
 	case $s in
-	host|cross) $s ;;
+	host|cross|native) $s ;;
 	*) echo "build.sh: no stage $s" >&2; exit 1 ;;
 	esac
 done

@@ -1,0 +1,40 @@
+From 56e49b6b1eb83ea818eec180c32b14ce8de6a4b4 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 16:01:46 +0100
+Subject: [PATCH 2/2] runtime: Sys.signal says Invalid_argument for a signal
+ Plan 9 has none
+
+Plan 9 has no equivalent for some signals OCaml names; sigaction then says EINVAL, and the failed install raised a bare system error. Remember errno and raise Invalid_argument "Sys.signal: unavailable signal" on EINVAL, so the caller tells an unavailable signal from a real system error.
+---
+ runtime/signals.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/runtime/signals.c b/runtime/signals.c
+index 5e4c1f2..0d85800 100644
+--- a/runtime/signals.c
++++ b/runtime/signals.c
+@@ -724,7 +724,7 @@ CAMLprim value caml_install_signal_handler(value signal_number, value action)
+ {
+   CAMLparam2 (signal_number, action);
+   CAMLlocal2 (res, tmp_signal_handlers);
+-  int sig, act, oldact;
++  int sig, act, oldact, saved_errno;
+ 
+   sig = caml_convert_signal_number(Int_val(signal_number));
+   if (sig <= 0 || sig >= NSIG)
+@@ -743,6 +743,7 @@ CAMLprim value caml_install_signal_handler(value signal_number, value action)
+   caml_plat_lock_non_blocking(&signal_install_mutex);
+   /* Note: no safepoint for calling signals in this critical section */
+   oldact = caml_set_signal_action(sig, act);
++  saved_errno = errno;
+   switch (oldact) {
+   case 0:                       /* was Signal_default */
+     res = Val_int(0);
+@@ -769,5 +770,7 @@ CAMLprim value caml_install_signal_handler(value signal_number, value action)
+   CAMLreturn (res);
+  err:
+   caml_plat_unlock(&signal_install_mutex);
++  if (saved_errno == EINVAL)
++    caml_invalid_argument("Sys.signal: unavailable signal");
+   caml_sys_error(NO_ARG);
+ }

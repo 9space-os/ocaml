@@ -1,0 +1,62 @@
+#!/bin/bash
+# OCaml for an installed 9front system: the tree out/$objtype/$objtype/ocaml that goes to
+# /$objtype/ocaml, and an archive of it with paths from / (on 9front: cd /; tar xzf
+# out/$objtype/ocaml-plan9-$objtype.tgz). The tree's sys/src/build/host/guest/stage-dist.sh
+# puts the tree on the install CD if asked (OCAML_OUT=$OCAML_DIR/out/$objtype).
+#   bin/ocamlopt, bin/ocamlc   the native compilers for plan9/$objtype (build.sh native)
+#   bin/ocamlrun               the bytecode runtime (the cross stage's)
+#   lib/ocaml/                 the standard library and its runtime archives
+#   README
+# All stripped. ocamlopt and ocamlc find the standard library as /$objtype/ocaml/lib/ocaml
+# (baked in with -set-runtime-default, scripts/build.sh). They link with toolchain/gcc's
+# gcc (/$objtype/gnu), which must be installed too.
+# usage: [objtype=amd64|arm64|riscv64] scripts/install.sh [outdir]   (default out/$objtype)
+set -e
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+. "$TOP/scripts/9space-paths.sh"	# GCC_DIR, ... (the distribution's paths.env)
+A=${objtype:-amd64}
+case $A in
+	amd64)	X=x86_64-pc-plan9 ;;
+	arm64)	X=aarch64-pc-plan9 ;;
+	riscv64)	X=riscv64-unknown-plan9 ;;
+	*)	echo "install.sh: objtype=$A: no port" >&2; exit 1 ;;
+esac
+OUT=${1:-$TOP/out/$A}
+B=$TOP/build/$A
+D=$OUT/$A/ocaml
+STRIP=$GCC_DIR/build/$A/cross/bin/$X-strip
+die() { echo "install.sh: $*" >&2; exit 1; }
+[ -x "$B/native/bin/ocamlopt" ] || die "no $B/native/bin/ocamlopt: objtype=$A scripts/build.sh native"
+[ -x "$B/native/bin/ocamlc" ] || die "no $B/native/bin/ocamlc: objtype=$A scripts/build.sh native"
+[ -d "$B/cross/lib/ocaml" ] || die "no $B/cross/lib/ocaml: objtype=$A scripts/build.sh cross"
+ocamlrun=$B/cross/bin/ocamlrun
+[ -e "$ocamlrun" ] || die "no $ocamlrun: objtype=$A scripts/build.sh cross"
+
+rm -rf "$D"
+mkdir -p "$D/bin" "$D/lib"
+"$STRIP" -o "$D/bin/ocamlopt" "$B/native/bin/ocamlopt"
+"$STRIP" -o "$D/bin/ocamlc" "$B/native/bin/ocamlc"
+"$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
+cp -r "$B/cross/lib/ocaml" "$D/lib/ocaml"
+version=$(head -1 "$TOP/ocaml/VERSION")
+port=$(cd "$TOP/ocaml" && git log -1 --format='%h %cd' --date=short)
+sed "s/@objtype@/$A/g; s/@version@/$version/; s/@port@/$port/" > "$D/README" <<'R'
+OCaml for 9front (plan9/@objtype@), @version@, from 9space's OCaml port (github.com/9space-os/ocaml, port @port@)
+
+	bind -b /@objtype@/gnu/bin /bin		gcc: ocamlopt links with it
+	bind -b /@objtype@/ocaml/bin /bin
+	echo 'print_endline "hello";' > hello.ml
+	ocamlopt -o hello hello.ml && hello		native
+	ocamlc -o hello hello.ml && ocamlrun hello	bytecode
+
+bin/	ocamlopt, ocamlc, ocamlrun
+lib/ocaml/	the standard library and its runtime archives
+
+ocamlopt and ocamlc find the standard library as /@objtype@/ocaml/lib/ocaml (baked in).
+They assemble and link with 9space's gcc (github.com/9space-os/gcc) against
+/@objtype@/lib.gcc (libp9.a, APE) and /@objtype@/plan9.ld; bind /@objtype@/gnu/bin.
+R
+cd "$OUT"
+tar -C "$OUT" --format=ustar --owner=sys --group=sys -czf "ocaml-plan9-$A.tgz" "$A/ocaml"
+du -sh "$D" "ocaml-plan9-$A.tgz"
+ls -l "$D/bin" | awk 'NR > 1 {print $5, $9}'

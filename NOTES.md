@@ -11,7 +11,7 @@ Route: OCaml builds a cross compiler (`make crossopt`, `Makefile.cross`) only wi
 an installed compiler of the same version: `scripts/build.sh host` builds 5.5.2
 for Linux from the archive, unchanged; `scripts/build.sh cross` then the cross
 compiler for `x86_64-pc-plan9` with toolchain/gcc's cross gcc. A native compiler
-on 9space (the compiler itself cross-compiled) comes next.
+on 9space (the compiler itself cross-compiled) is Part 2.
 
 ### OCaml
 
@@ -86,5 +86,97 @@ on 9space (the compiler itself cross-compiled) comes next.
 amd64: `tests/run.sh` 18/18 (each program native and as bytecode: hello,
 exn, gc, effects, domains, signals, threadslib, unixlib, strlib). The tree with
 these changes: static 22/22, apegnutest 270/270. arm64 and riscv64: the
-configure targets are there, not yet built. Next: the native compiler on
-9space (OCaml cross-compiled itself), then dune and opam.
+configure targets are there, not yet built. The native compiler on 9space is
+Part 2; next: dune and opam.
+
+## Part 2 (2026-12-20): the native compiler on 9space
+
+`scripts/build.sh native` produces `build/$objtype/native/bin/ocamlopt`, ocamlopt
+as a 9space program: the target libraries of the cross stage (their `.cmxa`, and
+the `.cmi`, in `build/$objtype/src`, compiled by the cross ocamlopt for the
+target) linked by the cross ocamlopt itself, stripped with toolchain/gcc's
+`$objtype-strip`. `-nostdlib` with the explicit `-I` of the source directories:
+the `standard_library_default` baked in is a path of the build machine, not
+9front's. Linking an executable assembles `caml_startup` with the cross ocamlopt's
+C compiler, so the build machine's PATH carries toolchain/gcc's cross bin
+(`$objtype-gcc`).
+
+### zstd, the cause
+
+The target `.cmi`/`.cmx` came out zstd-compressed and a 9space ocamlopt could not
+read them — there is no libzstd for plan9 to decompress with. The cause is
+`Makefile.cross`'s `HOST_ZSTD_LIBS=ZSTD_LIBS=$(ocamlopt -config-var
+compression_c_libraries)`: it asks the host ocamlopt, which linked the build
+machine's libzstd, and passes `ZSTD_LIBS` to the target build
+(`COMPRESSED_MARSHALING_FLAGS`). So `--without-zstd` in the host configure is what
+empties it (and the cross configure's too): `compression_c_libraries` is then `""`
+(`misc.ml`'s `no_compression`), the marshaling stays uncompressed, and the native
+ocamlopt reads the target stdlib. Verified: `stdlib.cmi` begins with the
+uncompressed small magic (`84 95 a6 be`), none of the 72 `.cmi` carry a zstd frame.
+
+### On 9front
+
+ocamlopt assembles and links with `$objtype-gcc` — toolchain/gcc's native gcc at
+`/$objtype/gnu` (`bind -a /$objtype/gnu/bin /bin`), plus the tree's `plan9.ld`,
+`lib.gcc`, `include`. `tests/native.sh` runs it in a guest: it compiles, links
+and runs `tests/prog/hello.ml` (compile ok, link ok, run ok; "hello from OCaml
+5.5.2 on Unix (64-bit)").
+
+### Open
+
+- `standard_library_default` was a build-machine path (pass `-I`, as
+  tests/native.sh does); Part 3 bakes `/$objtype/ocaml/lib/ocaml` in.
+- Only ocamlopt was native; Part 3 makes `ocamlc` native too.
+- 386: bytecode only, no port.
+
+## Part 3 (2026-12-21): the installed compiler, the bake, and the CD
+
+The native compiler is now a self-contained tree that goes on the CD — the
+toolchain stays outside the tree (like gcc and Rust), staged by stage-dist.sh
+to `/$objtype/ocaml` (`boot/ocamlproto`).
+
+### The bake
+
+`scripts/build.sh native` links **ocamlopt and ocamlc** (both native now) with
+`-set-runtime-default standard_library_default=/$objtype/ocaml/lib/ocaml`, so
+they find the standard library at that path with no `-I` and no `-nostdlib` —
+the build machine's path is gone. `tests/bake.sh` proves it in a guest: the
+install tree at `/$objtype/ocaml`, toolchain/gcc's native gcc, compiles, links
+and runs `tests/prog/hello.ml`, native and as bytecode ("hello from OCaml 5.5.2
+on Unix (64-bit)"). `tests/native.sh` still tests the build tree with an explicit
+`-nostdlib -I`.
+
+### The install tree
+
+`scripts/install.sh` makes `out/$objtype/$objtype/ocaml` (the tree that goes to
+`/$objtype/ocaml`) and an archive of it (`ocaml-plan9-$objtype.tgz`, paths from
+/): `bin/ocamlopt`, `bin/ocamlc`, `bin/ocamlrun` (stripped with toolchain/gcc's
+`$objtype-strip`), `lib/ocaml` (the cross stage's standard library and its
+runtime archives), and a README. ocamlopt and ocamlc link with 9space's gcc
+(`/$objtype/gnu`), which must be installed too.
+
+### The distribution
+
+- `stage-dist.sh` stages the tree to `/$objtype/ocaml` when `OCAML_OUT` is set
+  (`DEV=…ocaml`, or `OCAML_OUT` in the environment); `boot/ocamlproto` copies
+  it. OCaml is not in `DEV=all` (it is built only with build-toolchains).
+- `build-toolchains -only ocaml` (needs gcc, whose cross compilers it uses):
+  `ocaml-host` (`build.sh host`) and `ocaml-$arch` (`build.sh cross native`,
+  `install.sh`) for amd64, arm64 and riscv64 — no 386 (bytecode only).
+- `build-all -iso` puts OCaml on the CD if it is built; `mkcd -dev ocaml`
+  (any profile but nix).
+
+### `Sys.signal` on Plan 9
+
+Plan 9 has no equivalent for some signals OCaml names; `sigaction` then says
+`EINVAL`. The runtime raised a bare system error for every failed install.
+`runtime/signals.c` now remembers `errno` and raises
+`Invalid_argument "Sys.signal: unavailable signal"` on `EINVAL`, so the caller
+tells an unavailable signal from a real system error.
+
+### Open
+
+- dune and opam native (the compiler set is complete; the bootstrap is next).
+- arm64 and riscv64: the steps are there, not yet built or verified (amd64 is).
+- 386: bytecode only, no port.
+- `Unix.sigwait` raises: APE keeps no pending signals.
