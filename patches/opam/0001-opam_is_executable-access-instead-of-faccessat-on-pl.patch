@@ -1,0 +1,26 @@
+From 59116c090af5dd822985fbf7dfa29f7916a529d5 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Tue, 22 Dec 2026 10:28:32 +0100
+Subject: [PATCH] opam_is_executable: access instead of faccessat on plan9
+
+APE has no faccessat (nor AT_FDCWD, AT_EACCESS); access(p, X_OK)
+checks the effective uid/gid, as AT_EACCESS does.
+---
+ src/core/opamCommonStubs.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/core/opamCommonStubs.c b/src/core/opamCommonStubs.c
+index 53f8d35..1c72772 100644
+--- a/src/core/opamCommonStubs.c
++++ b/src/core/opamCommonStubs.c
+@@ -53,6 +53,10 @@ CAMLprim value opam_is_executable(value path)
+ #ifdef _WIN32
+   /* No execute bit on Windows */
+   ret = _waccess(p, R_OK);
++#elif defined(__plan9__)
++  /* 9space: APE has no faccessat (nor AT_FDCWD, AT_EACCESS); access checks
++     the effective uid/gid, as AT_EACCESS does */
++  ret = access(p, X_OK);
+ #else
+   ret = faccessat(AT_FDCWD, p, X_OK, AT_EACCESS);
+ #endif
