@@ -5,7 +5,8 @@
 # own: the release as the commit tagged with its version, the port on the branch
 # plan9 from patches/$name (git am).  scripts/patches.sh writes the patches back
 # after a commit there.  The version is the release's VERSION file, else the
-# (version ...) of dune-project.  A directory is left as it is if it exists.
+# (version ...) of dune-project, else AC_INIT in configure.ac.  A directory is
+# left as it is if it exists.
 # usage: ./fetch.sh
 set -e
 cd "$(dirname "$0")"
@@ -23,7 +24,8 @@ while IFS=$'\t' read -r name url; do
 	ver=
 	[ -f "$name.tmp/VERSION" ] && ver=$(head -1 "$name.tmp/VERSION")
 	[ -n "$ver" ] || ver=$(sed -n 's/^(version \([^)]*\)).*/\1/p' "$name.tmp/dune-project" | head -1)
-	[ -n "$ver" ] || { echo "fetch: $name: no version (VERSION, dune-project)" >&2; exit 1; }
+	[ -n "$ver" ] || ver=$(sed -n 's/^AC_INIT(\[[^]]*\],\[\([^]]*\)\]).*/\1/p' "$name.tmp/configure.ac" | head -1)
+	[ -n "$ver" ] || { echo "fetch: $name: no version (VERSION, dune-project, configure.ac)" >&2; exit 1; }
 	(cd "$name.tmp" && git init -q -b release && git add -A &&
 	 git -c user.name=release -c user.email=release@localhost commit -qm "$ver (the release archive)" &&
 	 git tag "$ver" && git switch -q -c plan9 &&
