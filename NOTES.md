@@ -258,3 +258,36 @@ environment; the guest run is the verification here.
 - arm64 and riscv64: the steps are there (dune included), not yet built.
 - 386: bytecode only, no port.
 - dune under SIGQUIT/SIGTERM: APE's default ends the process (no handler).
+
+## Part 5 (2026-12-22): ocamllex and ocamlyacc, the generators
+
+The lexer and parser generators as 9space programs, next to ocamlc. dune runs
+them as external programs from PATH (the install tree's README binds
+/$objtype/ocaml/bin there): with them dune builds `.mll` and `.mly` files, and
+opam's src/format needs both.
+
+- ocamllex, built by `build.sh native`: lex's eleven modules — parser.ml and
+  lexer.ml the cross stage generates with the host's generators (OCAMLYACC,
+  OCAMLEX) — compiled by the cross ocamlopt and linked against stdlib.cmxa
+  (Parsing and the rest) and the lex modules themselves. Not compilerlibs: its
+  own Lexer and Parser modules collide with lex's. Two things the compile needs:
+  `-I ./stdlib -I lex` and not the full search path (parsing/parser.cmi,
+  parsing/lexer.cmi and driver/main.cmi would be found for lex's Parser, Lexer
+  and Main), and the modules in dependency order — ocamlopt does not sort
+  topologically (cset before syntax, table before lexgen, ...).
+- ocamlyacc needs no build of its own: the cross stage compiles yacc's C code
+  with $T-gcc, so `build/$objtype/cross/bin/ocamlyacc` is already a 9space
+  program; `install.sh` strips it next to ocamlrun, like the runtime.
+
+`install.sh` puts both in the tree's bin/ (ocamllex among the tools dune
+requires, ocamlyacc like ocamlrun).
+
+### Verified
+
+`tests/gens.sh`, a guest, the install tree: the installed ocamllex turns
+tests/gen/gens.mll into a lexer (gens.ml, module Gens), the installed ocamlyacc
+turns tests/gen/arith.mly into a parser (arith.ml, arith.mli, module Arith), the
+installed ocamlopt compiles and links the chain with exprs.ml, main.ml and
+arithmain.ml (the baked standard-library path, no -nostdlib, no -I) and runs it
+— main prints one "word" line per word of "abc de", arithmain parses "1 + 2"
+and prints "1+2". All five stages and both output lines must be there.

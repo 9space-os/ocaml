@@ -6,6 +6,9 @@
 #   bin/ocamlopt, bin/ocamlc   the native compilers for plan9/$objtype (build.sh native)
 #   bin/ocaml, bin/ocamldep, bin/ocamlmklib, bin/ocamlobjinfo
 #                              the tools dune requires next to ocamlc (build.sh native)
+#   bin/ocamllex, bin/ocamlyacc
+#                              the lexer and parser generators (ocamllex: build.sh
+#                              native; ocamlyacc: the cross stage's)
 #   bin/ocamlrun               the bytecode runtime (the cross stage's)
 #   bin/dune                   dune, the build system (build.sh dune)
 #   lib/ocaml/                 the standard library and its runtime archives
@@ -29,19 +32,22 @@ B=$TOP/build/$A
 D=$OUT/$A/ocaml
 STRIP=$GCC_DIR/build/$A/cross/bin/$X-strip
 die() { echo "install.sh: $*" >&2; exit 1; }
-for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo; do
+for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex; do
 	[ -x "$B/native/bin/$t" ] || die "no $B/native/bin/$t: objtype=$A scripts/build.sh native"
 done
 [ -d "$B/cross/lib/ocaml" ] || die "no $B/cross/lib/ocaml: objtype=$A scripts/build.sh cross"
 ocamlrun=$B/cross/bin/ocamlrun
 [ -e "$ocamlrun" ] || die "no $ocamlrun: objtype=$A scripts/build.sh cross"
+ocamlyacc=$B/cross/bin/ocamlyacc
+[ -e "$ocamlyacc" ] || die "no $ocamlyacc: objtype=$A scripts/build.sh cross"
 [ -x "$B/dune/bin/dune" ] || die "no $B/dune/bin/dune: objtype=$A scripts/build.sh dune"
 
 rm -rf "$D"
 mkdir -p "$D/bin" "$D/lib"
-for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo; do
+for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex; do
 	"$STRIP" -o "$D/bin/$t" "$B/native/bin/$t"
 done
+"$STRIP" -o "$D/bin/ocamlyacc" "$ocamlyacc"
 "$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
 "$STRIP" -o "$D/bin/dune" "$B/dune/bin/dune"
 cp -r "$B/cross/lib/ocaml" "$D/lib/ocaml"
@@ -56,7 +62,8 @@ OCaml for 9front (plan9/@objtype@), @version@, from 9space's OCaml port (github.
 	ocamlopt -o hello hello.ml && hello		native
 	ocamlc -o hello hello.ml && ocamlrun hello	bytecode
 
-bin/	ocamlopt, ocamlc, ocaml, ocamldep, ocamlmklib, ocamlobjinfo, ocamlrun, dune
+bin/	ocamlopt, ocamlc, ocaml, ocamldep, ocamlmklib, ocamlobjinfo,
+	ocamllex, ocamlyacc, ocamlrun, dune
 lib/ocaml/	the standard library and its runtime archives
 
 ocamlopt and ocamlc find the standard library as /@objtype@/ocaml/lib/ocaml (baked in).
@@ -64,8 +71,9 @@ They assemble and link with 9space's gcc (github.com/9space-os/gcc) against
 /@objtype@/lib.gcc/ape (libbsd.a, libap.a, APE) and /@objtype@/plan9.ld; bind /@objtype@/gnu/bin.
 
 dune builds OCaml projects by running ocamlopt, ocamlc and the other tools
-(ocaml, the native REPL, and ocamldep, ocamlmklib, ocamlobjinfo) from PATH; the
-bind above puts them there. It needs no compiler of its own.
+(ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo; ocamllex and
+ocamlyacc for .mll and .mly files) from PATH; the bind above puts them there.
+It needs no compiler of its own.
 R
 cd "$OUT"
 tar -C "$OUT" --format=ustar --owner=sys --group=sys -czf "ocaml-plan9-$A.tgz" "$A/ocaml"

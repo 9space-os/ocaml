@@ -4,14 +4,16 @@
 #          (dl/), in build/host/inst: OCaml builds a cross compiler only with a
 #          compiler of the same version (INSTALL.adoc, "Building a cross compiler")
 #   cross: the cross compiler Linux -> $objtype, from ocaml/ (branch plan9), in
-#          build/$objtype/cross: ocamlopt and ocamlc whose programs run on 9space,
-#          linked by toolchain/gcc's cross gcc (GCC_DIR) against the tree's APE
+#          build/$objtype/cross: ocamlopt, ocamlc and ocamlyacc (a C program,
+#          the parser generator) whose programs run on 9space, linked by
+#          toolchain/gcc's cross gcc (GCC_DIR) against the tree's APE
 #   native: the 9space programs of the compiler, in build/$objtype/native:
-#          ocamlopt and ocamlc, and the tools dune requires next to ocamlc
-#          (ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo). The
-#          target libraries of the cross stage (their .cmxa/.cmi, uncompressed)
-#          linked by the cross ocamlopt; on 9front they assemble and link with
-#          $objtype-gcc (bind -a /$objtype/gnu/bin /bin, toolchain/gcc's native gcc)
+#          ocamlopt and ocamlc, the tools dune requires next to ocamlc
+#          (ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo) and
+#          ocamllex, the lexer generator. The target libraries of the cross
+#          stage (their .cmxa/.cmi, uncompressed) linked by the cross ocamlopt;
+#          on 9front they assemble and link with $objtype-gcc (bind -a
+#          /$objtype/gnu/bin /bin, toolchain/gcc's native gcc)
 #   dune:   dune itself for $objtype, from dune/ (branch plan9), in
 #          build/$objtype/dune/bin/dune: boot/bootstrap.ml runs under the host
 #          toplevel and compiles all of dune with the cross compiler through a
@@ -129,11 +131,34 @@ native() {
 		otherlibs/dynlink/dynlink.cmxa compilerlibs/ocamltoplevel.cmxa toplevel/topstart.cmx) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	# ocamllex: lex's own modules, compiled and linked natively against
+	# stdlib.cmxa (Parsing and the rest) and the lex modules themselves. Not
+	# compilerlibs: its own Lexer and Parser modules collide with lex's. Only
+	# -I ./stdlib -I lex, not "${inc[@]}": parsing/parser.cmi, parsing/lexer.cmi
+	# and driver/main.cmi would be found for lex's Parser, Lexer and Main.
+	# parser.ml and lexer.ml the cross stage generates with the host's
+	# generators; ocamlopt does not sort topologically, so the modules are in
+	# dependency order (cset before syntax, table before lexgen, ...).
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		-nostdlib -I ./stdlib -I lex -c \
+		lex/cset.mli lex/table.mli lex/syntax.mli lex/parser.mli lex/lexer.mli \
+		lex/lexgen.mli lex/compact.mli lex/common.mli lex/output.mli lex/outputbis.mli lex/main.mli \
+		lex/cset.ml lex/table.ml lex/syntax.ml lex/parser.ml lex/lexer.ml \
+		lex/lexgen.ml lex/compact.ml lex/common.ml lex/output.ml lex/outputbis.ml lex/main.ml \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: lex compile failed, $log" >&2; exit 1; })
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		-nostdlib -I ./stdlib "${stdlib[@]}" -g -o "$b/native/bin/ocamllex" \
+		stdlib/stdlib.cmxa \
+		lex/cset.cmx lex/table.cmx lex/syntax.cmx lex/parser.cmx lex/lexer.cmx lex/lexgen.cmx \
+		lex/compact.cmx lex/common.cmx lex/output.cmx lex/outputbis.cmx lex/main.cmx \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: ocamllex failed, $log" >&2; exit 1; })
 	local t
-	for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo; do
+	for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex; do
 		"$strip" "$b/native/bin/$t"
 	done
-	echo "build.sh native: $b/native/bin (ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo)"
+	echo "build.sh native: $b/native/bin (ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex)"
 }
 
 dune() {
