@@ -61,7 +61,13 @@ cross() {
 	mkdir -p "$b/src"
 	rsync -a --delete --exclude .git "$TOP/ocaml/" "$b/src/"
 	rm -rf "$b/cross"
-	(export PATH=$HOSTINST/bin:$GCC_DIR/build/$A/cross/bin:$PATH
+	# AR=ar: the cross configure forces a tool prefix ($T-, autoconf cross
+	# compilation), so AC_PROG_AR would bake x86_64-pc-plan9-ar into config.ml.
+	# The native compiler runs on plan9, whose binutils are installed unprefixed
+	# (ar, ld in /$objtype/gnu/bin); there is no $T-ar there. Pointing the archiver
+	# at plain ar works on both sides: the build machine's /usr/bin/ar (same binutils,
+	# same archive format as the cross ar) and the guest's /$objtype/gnu/bin/ar.
+	(export PATH=$HOSTINST/bin:$GCC_DIR/build/$A/cross/bin:$PATH AR=ar
 	 cd "$b/src" &&
 	 ./configure --prefix="$b/cross" --target=$T --disable-ocamldoc --disable-debugger --without-zstd &&
 	 make crossopt -j"$J" && make installcross) > "$log" 2>&1 ||
