@@ -159,9 +159,10 @@ runtime archives), and a README. ocamlopt and ocamlc link with 9space's gcc
 
 - `stage-dist.sh` stages the tree to `/$objtype/ocaml` when `OCAML_OUT` is set
   (`DEV=…ocaml`, or `OCAML_OUT` in the environment); `boot/ocamlproto` copies
-  it. OCaml is not in `DEV=all` (it is built only with build-toolchains).
+  it. OCaml is in `DEV=all` (tree 8bfacd7e4; build-toolchains' default stays
+  without it).
 - `build-toolchains -only ocaml` (needs gcc, whose cross compilers it uses):
-  `ocaml-host` (`build.sh host`) and `ocaml-$arch` (`build.sh cross native`,
+  `ocaml-host` (`build.sh host`) and `ocaml-$arch` (`build.sh cross native dune`,
   `install.sh`) for amd64, arm64 and riscv64 — no 386 (bytecode only).
 - `build-all -iso` puts OCaml on the CD if it is built; `mkcd -dev ocaml`
   (any profile but nix).
@@ -180,3 +181,80 @@ tells an unavailable signal from a real system error.
 - arm64 and riscv64: the steps are there, not yet built or verified (amd64 is).
 - 386: bytecode only, no port.
 - `Unix.sigwait` raises: APE keeps no pending signals.
+
+## Part 4 (2026-12-22): dune
+
+dune 3.25.0 (MIT), OCaml's build system. `fetch.sh` fetches it as `dune/`
+(sources.txt, sha256.txt); its version is dune-project's `(version 3.25.0)` —
+it has no VERSION file — the same way in fetch.sh and patches.sh. The port is
+the branch `plan9` of its source repository, exported as the eight patches in
+`patches/dune/`; fetch.sh applies them with `git am` (round-trip verified:
+applying all eight to a fresh 3.25.0 checkout gives the same tree).
+
+### The port
+
+- 0001–0006, the build fixes: stat's timestamps at second precision (APE's
+  struct stat has only seconds; the branch treats them like the Windows/HAIKU
+  ones), lmdb's BYTE_ORDER from ape/endian.h (no netinet/in.h),
+  `dune_getrusage_self` returns None (plan9 has no getrusage; dune_trace then
+  omits the args), no `sys/syscall.h` (nothing below the include uses it),
+  readdir's file kind from ape's d_stat (plan9's dirent has no d_type), lev
+  includes sys/wait.h for the WIF* macros (glibc and APE both have it).
+- 0007, a Plan9 platform: stdune's `Platform.OS` gains a `Plan9` variant,
+  detected via `__plan9__` before `Other`; the exhaustive matches on
+  `Platform.OS.value` gain their arms (the threaded console, the file watcher
+  backend and xdg-open take the same path as Other: no inotify on plan9).
+- 0008, completion and signals: dune's scheduler blocks its signal watcher in
+  `Thread.wait_signal` — `sigwait()`, which APE stubs out with ENOSYS — and a
+  thread blocked in a syscall never reaches a safe point to run OCaml signal
+  handlers. Completion must be reaped on the main thread instead, the proc
+  that forked: APE's sigchld queue feeds `wait_unix`. The signal watcher
+  mirrors the Windows pipe on plan9: the SIGINT handler writes a byte, the
+  waiter reads it, retrying on EINTR (a note interrupts the blocked read);
+  the event queue polls rather than blocks on the condition variable, so the
+  main thread reaps finished children; each sleep enters a blocking section,
+  which keeps the handler running. The watcher is not killed and joined at
+  shutdown (its no-op interrupt handler cannot wake the pipe read; APE ends a
+  program's other threads at exit, so it ends with the process). Only SIGINT
+  reaches a handler: SIGQUIT and SIGTERM have none, APE's default action ends
+  the process (known limitation).
+
+### The build
+
+- `build.sh native` links the tools dune requires next to ocamlc: ocaml (the
+  native REPL — the toplevel libraries, `-linkall`, topstart), ocamldep,
+  ocamlmklib, ocamlobjinfo. The cross stage compiles ocamldep's and objinfo's
+  modules; ocamlmklib's and topstart's are compiled here, all linked by the
+  cross ocamlopt like ocamlopt and ocamlc.
+- `build.sh dune` runs dune's bootstrap: `boot/bootstrap.ml` interprets
+  `boot/duneboot.ml` under the host toplevel, which compiles all of dune with
+  the cross compiler. duneboot drives the tools as external programs from
+  PATH, so a wrapper dir supplies them: the host's ocamllex, ocamlyacc and
+  toplevel (the generators only emit text; the cross ocamlyacc segfaults on
+  the build machine), the cross ocamlopt/ocamlc/ocamldep for the target's
+  programs, toolchain/gcc's cross gcc for dune's C stubs and asm. The
+  bootstrap names its output `_boot/dune.exe`; plan9 executables have no
+  extension, so it is dropped. ~25 s on the dev machine.
+- `install.sh` puts the tools and dune in the install tree and the archive
+  (bin/: ocamlopt, ocamlc, ocaml, ocamldep, ocamlmklib, ocamlobjinfo,
+  ocamlrun, dune).
+
+### Verified
+
+In a guest, the install tree staged as an extra ufs: `dune build` on a hello
+project (8 jobs, ~27 s, "Saving workspace cache…", no sigwait error) and
+`./_build/default/hello.exe` prints "Hello, world!". The run also exposed a
+boot-cli.sh defect — a command whose output ends with `\r` (dune's progress
+bar) leaves rc's prompt on the same line, and the prompt detection never
+matched, so the harness waited and then hung; fixed in the tree (`tr '\r'
+'\n'` in the prompt detection). `tests/run.sh` is 20/20 now (sigunavail.ml:
+`Sys.signal` refuses the signals plan9 has no equivalent for). dune's own
+test suite targets upstream host development, not this cross-build
+environment; the guest run is the verification here.
+
+### Open
+
+- opam native (sandbox off, a repository overlay for 9space's patches).
+- arm64 and riscv64: the steps are there (dune included), not yet built.
+- 386: bytecode only, no port.
+- dune under SIGQUIT/SIGTERM: APE's default ends the process (no handler).
