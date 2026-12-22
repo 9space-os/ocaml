@@ -1,0 +1,48 @@
+From efbb44fd595ecd4eb99bfc16e58ee04d531a3a1b Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 00:33:54 +0100
+Subject: [PATCH 10/10] stdune: make symlinks by copying on plan9
+
+9front has no symbolic links: ape's symlink() returns EPERM. Like on
+Windows, portable_symlink copies instead, and the sandbox mode list
+excludes Some Symlink so a symlink sandbox falls back to copy rather
+than failing with EPERM.
+---
+ otherlibs/stdune/src/io.ml           | 4 +++-
+ otherlibs/stdune/src/sandbox_mode.ml | 7 ++++---
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/otherlibs/stdune/src/io.ml b/otherlibs/stdune/src/io.ml
+index 122aab0..2d27263 100644
+--- a/otherlibs/stdune/src/io.ml
++++ b/otherlibs/stdune/src/io.ml
+@@ -469,7 +469,9 @@ module String_path = struct
+ end
+ 
+ let portable_symlink ~overwrite ~src ~dst =
+-  if Stdlib.Sys.win32
++  (* 9front has no symbolic links (ape's symlink() returns EPERM), so as on
++     Windows a symlink is made by copying. *)
++  if Stdlib.Sys.win32 || Platform.OS.value = Platform.OS.Plan9
+   then copy_file ~overwrite ~src ~dst ()
+   else (
+     let src =
+diff --git a/otherlibs/stdune/src/sandbox_mode.ml b/otherlibs/stdune/src/sandbox_mode.ml
+index d383eec..f742377 100644
+--- a/otherlibs/stdune/src/sandbox_mode.ml
++++ b/otherlibs/stdune/src/sandbox_mode.ml
+@@ -88,10 +88,11 @@ end
+ let cli_options = [ None; Some Symlink; Some Copy; Some Hardlink ]
+ 
+ (* The order of sandboxing modes in this list determines the order in which Dune
+-   will try to use them when satisfying sandboxing constraints. On Windows,
+-   symlink is excluded since it is not supported. *)
++   will try to use them when satisfying sandboxing constraints. On Windows and
++   plan9, symlink is excluded since it is not supported: 9front has no symbolic
++   links, so a symlink sandbox fails with EPERM and those rules use copy. *)
+ let all_except_patch_back_source_tree =
+-  if Sys.win32
++  if Sys.win32 || Platform.OS.value = Platform.OS.Plan9
+   then List.filter cli_options ~f:(fun m -> m <> Some Symlink)
+   else cli_options
+ ;;

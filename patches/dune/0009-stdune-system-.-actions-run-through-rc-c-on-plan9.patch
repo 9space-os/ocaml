@@ -1,0 +1,33 @@
+From 39735aaa28c3aaea29d620a45b7395b1c9afcba6 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Tue, 22 Dec 2026 11:34:55 +0100
+Subject: [PATCH 09/10] stdune: (system ...) actions run through rc -c on plan9
+
+There is no sh on plan9; the shell is rc, and it takes -c and evaluates the
+command string. (system ...) actions and the diff command hand the whole
+command to the shell, so on plan9 the shell becomes rc with -c. rc also
+supports ||, and a glob that matches nothing stays as it is, so opam's
+git-sha and git-describe rules work unchanged.
+---
+ otherlibs/stdune/src/env_path.ml | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/otherlibs/stdune/src/env_path.ml b/otherlibs/stdune/src/env_path.ml
+index 0951996..2aaeb5f 100644
+--- a/otherlibs/stdune/src/env_path.ml
++++ b/otherlibs/stdune/src/env_path.ml
+@@ -30,7 +30,13 @@ let extend_env_concat_path a b =
+ ;;
+ 
+ let system_shell_exn =
+-  let cmd, arg, os = if Sys.win32 then "cmd", "/c", " on Windows" else "sh", "-c", "" in
++  let cmd, arg, os =
++    if Sys.win32
++    then "cmd", "/c", " on Windows"
++    else if Platform.OS.value = Platform.OS.Plan9
++    then "rc", "-c", ""
++    else "sh", "-c", ""
++  in
+   let bin = lazy (Bin.which ~path:(path Env.initial) cmd) in
+   fun ~needed_to ->
+     match Lazy.force bin with

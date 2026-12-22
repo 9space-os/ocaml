@@ -1,7 +1,7 @@
 From 0268a000758d87d7e7c514d70a1edb720a821b83 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 22 Dec 2026 06:36:25 +0100
-Subject: [PATCH 8/8] dune_scheduler: process completion and signals on plan9
+Subject: [PATCH 08/10] dune_scheduler: process completion and signals on plan9
 
 APE stubs sigwait out with ENOSYS, so the signal watcher's wait fails, and a
 thread blocked in a syscall never reaches a safe point to run OCaml signal
