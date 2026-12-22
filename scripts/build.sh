@@ -6,12 +6,19 @@
 #   cross: the cross compiler Linux -> $objtype, from ocaml/ (branch plan9), in
 #          build/$objtype/cross: ocamlopt and ocamlc whose programs run on 9space,
 #          linked by toolchain/gcc's cross gcc (GCC_DIR) against the tree's APE
-#   native: ocamlopt itself as a 9space program, in build/$objtype/native: the
+#   native: the 9space programs of the compiler, in build/$objtype/native:
+#          ocamlopt and ocamlc, and the tools dune requires next to ocamlc
+#          (ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo). The
 #          target libraries of the cross stage (their .cmxa/.cmi, uncompressed)
-#          linked by the cross ocamlopt; on 9front it assembles and links with
+#          linked by the cross ocamlopt; on 9front they assemble and link with
 #          $objtype-gcc (bind -a /$objtype/gnu/bin /bin, toolchain/gcc's native gcc)
+#   dune:   dune itself for $objtype, from dune/ (branch plan9), in
+#          build/$objtype/dune/bin/dune: boot/bootstrap.ml runs under the host
+#          toplevel and compiles all of dune with the cross compiler through a
+#          wrapper dir on PATH ($T-gcc for its C stubs and asm); the .exe the
+#          bootstrap names its output with is dropped (plan9 executables have none)
 # A stage's log is logs/$objtype-STAGE.log (host: logs/host.log).
-# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native...
+# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune...
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# GCC_DIR, ...
@@ -91,15 +98,93 @@ native() {
 		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamlbytecomp.cmxa driver/main.cmx) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
-	"$strip" "$b/native/bin/ocamlopt"
-	"$strip" "$b/native/bin/ocamlc"
-	echo "build.sh native: $b/native/bin/ocamlopt $b/native/bin/ocamlc"
+	# dune's toolchain check (ocaml_toolchain.ml's make) requires ocaml, ocamldep,
+	# ocamlmklib and ocamlobjinfo next to ocamlc; link them the same way. The cross
+	# stage compiles tools/ocamldep.cmx and tools/objinfo.cmx but not ocamlmklib or
+	# the toplevel, so compile their main modules (tools/ocamlmklib.ml,
+	# toplevel/topstart.ml) first. The toplevel is the native REPL (ocamlnat):
+	# the toplevel libraries, -linkall, topstart (exit (Topmain.main ())) as main.
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" -c tools/ocamlmklib.ml toplevel/topstart.ml) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamldep" \
+		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamlbytecomp.cmxa tools/ocamldep.cmx) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlobjinfo" \
+		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamlbytecomp.cmxa compilerlibs/ocamlmiddleend.cmxa tools/objinfo.cmx) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlmklib" \
+		compilerlibs/ocamlcommon.cmxa tools/ocamlmklib.cmx) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" "${stdlib[@]}" -linkall -g -o "$b/native/bin/ocaml" \
+		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamloptcomp.cmxa compilerlibs/ocamlbytecomp.cmxa \
+		otherlibs/dynlink/dynlink.cmxa compilerlibs/ocamltoplevel.cmxa toplevel/topstart.cmx) \
+		>> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
+	local t
+	for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo; do
+		"$strip" "$b/native/bin/$t"
+	done
+	echo "build.sh native: $b/native/bin (ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo)"
 }
 
-[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native..." >&2; exit 1; }
+dune() {
+	local b=$TOP/build/$A log=$TOP/logs/$A-dune.log
+	[ -x "$HOSTINST/bin/ocaml" ] ||
+		{ echo "build.sh dune: no host OCaml, run build.sh host" >&2; exit 1; }
+	[ -x "$b/cross/bin/ocamlopt.opt" ] ||
+		{ echo "build.sh dune: no cross compiler, run build.sh cross" >&2; exit 1; }
+	[ -x "$GCC_DIR/build/$A/cross/bin/$T-gcc" ] ||
+		{ echo "build.sh dune: no $T-gcc in $GCC_DIR/build/$A/cross" >&2; exit 1; }
+	[ -d "$TOP/dune" ] || { echo "build.sh dune: no dune/, run fetch.sh" >&2; exit 1; }
+	# OCaml builds in its source directory: a copy of dune/ for the bootstrap
+	# (it writes boot/pps.ml and _boot/ into the tree)
+	local src=$b/dune-src
+	rm -rf "$src"
+	mkdir -p "$src"
+	rsync -a --delete --exclude .git "$TOP/dune/" "$src/"
+	# duneboot drives the tools as external programs from PATH: the cross
+	# compiler for the target's programs, the host's generators and toplevel
+	# (duneboot runs under the toplevel, the generators only emit text; the
+	# cross ocamlyacc segfaults on the build machine). $T-gcc must be on PATH
+	# too: the cross ocamlopt assembles and links its C stubs with it.
+	local wrap=$b/dune-wrap/bin
+	w() { printf '#!/bin/sh\nexec %s "$@"\n' "$2" > "$wrap/$1"; chmod +x "$wrap/$1"; }
+	rm -rf "$b/dune-wrap"
+	mkdir -p "$wrap"
+	w ocaml      "$HOSTINST/bin/ocaml"
+	w ocamlc     "$b/cross/bin/ocamlc.opt"
+	w ocamlopt   "$b/cross/bin/ocamlopt.opt"
+	w ocamldep   "$b/cross/bin/ocamldep.opt"
+	w ocamllex   "$HOSTINST/bin/ocamllex"
+	w ocamlyacc  "$HOSTINST/bin/ocamlyacc"
+	# boot/bootstrap.ml: interpret duneboot under the host toplevel, which
+	# compiles all of dune with the tools above into _boot/dune.exe
+	rm -rf "$b/dune"
+	mkdir -p "$b/dune/bin"
+	(cd "$src" &&
+	 PATH="$wrap:$GCC_DIR/build/$A/cross/bin:$PATH" "$HOSTINST/bin/ocaml" boot/bootstrap.ml) \
+		> "$log" 2>&1 ||
+		{ echo "build.sh dune: failed, $log" >&2; exit 1; }
+	local exe=$src/_boot/dune.exe
+	[ -f "$exe" ] || { echo "build.sh dune: no $exe, $log" >&2; exit 1; }
+	cp "$exe" "$b/dune/bin/dune"
+	"$GCC_DIR/build/$A/cross/bin/$T-strip" "$b/dune/bin/dune"
+	echo "build.sh dune: $b/dune/bin/dune"
+}
+
+[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune..." >&2; exit 1; }
 for s; do
 	case $s in
-	host|cross|native) $s ;;
+	host|cross|native|dune) $s ;;
 	*) echo "build.sh: no stage $s" >&2; exit 1 ;;
 	esac
 done

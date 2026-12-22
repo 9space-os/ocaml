@@ -1,0 +1,128 @@
+From 9d347a1e3133fa9b9045beef20b0884f69dbe61e Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Tue, 22 Dec 2026 05:05:15 +0100
+Subject: [PATCH 7/8] stdune: a Plan9 platform, detected via __plan9__
+
+dune matches on Platform.OS.value in a few places exhaustively, so a new
+constructor needs arms there too. The threaded console (dune_tui), the
+file watcher backend and xdg-open all take the same path as Other on
+plan9: inotify is unavailable, so watch mode would need the external
+fswatch, and the console is the plain one.
+---
+ bin/ocaml/doc.ml                      |  2 +-
+ otherlibs/stdune/src/platform.ml      |  7 +++++++
+ otherlibs/stdune/src/platform.mli     |  1 +
+ otherlibs/stdune/src/platform_stubs.c | 11 ++++++++++-
+ src/dune_scheduler/file_watcher.ml    |  2 +-
+ src/dune_tui/dune_tui.ml              |  2 +-
+ 6 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/bin/ocaml/doc.ml b/bin/ocaml/doc.ml
+index dd37377..22b1455 100644
+--- a/bin/ocaml/doc.ml
++++ b/bin/ocaml/doc.ml
+@@ -44,7 +44,7 @@ let term =
+       let* cmd_name, args =
+         match Platform.OS.value with
+         | Darwin -> Some ("open", [])
+-        | Other | FreeBSD | NetBSD | OpenBSD | DragonFly | Haiku | Linux ->
++        | Other | FreeBSD | NetBSD | OpenBSD | DragonFly | Haiku | Linux | Plan9 ->
+           Some ("xdg-open", [])
+         | Windows -> None
+       in
+diff --git a/otherlibs/stdune/src/platform.ml b/otherlibs/stdune/src/platform.ml
+index f057195..fbdf1c7 100644
+--- a/otherlibs/stdune/src/platform.ml
++++ b/otherlibs/stdune/src/platform.ml
+@@ -9,6 +9,7 @@ module OS = struct
+     | OpenBSD
+     | DragonFly
+     | Haiku
++    | Plan9
+     | Other
+ 
+   let repr =
+@@ -38,6 +39,9 @@ module OS = struct
+       ; Repr.case0 "Haiku" ~test:(function
+           | Haiku -> true
+           | _ -> false)
++      ; Repr.case0 "Plan9" ~test:(function
++          | Plan9 -> true
++          | _ -> false)
+       ; Repr.case0 "Other" ~test:(function
+           | Other -> true
+           | _ -> false)
+@@ -56,6 +60,7 @@ module OS = struct
+   external is_openbsd : unit -> bool = "stdune_is_openbsd"
+   external is_dragonfly : unit -> bool = "stdune_is_dragonfly"
+   external is_haiku : unit -> bool = "stdune_is_haiku"
++  external is_plan9 : unit -> bool = "stdune_is_plan9"
+ 
+   let to_dyn = Repr.to_dyn repr
+ 
+@@ -89,6 +94,8 @@ module OS = struct
+     then DragonFly
+     else if is_haiku ()
+     then Haiku
++    else if is_plan9 ()
++    then Plan9
+     else Other
+   ;;
+ end
+diff --git a/otherlibs/stdune/src/platform.mli b/otherlibs/stdune/src/platform.mli
+index 8eb18a4..c2492c3 100644
+--- a/otherlibs/stdune/src/platform.mli
++++ b/otherlibs/stdune/src/platform.mli
+@@ -12,6 +12,7 @@ module OS : sig
+     | OpenBSD
+     | DragonFly
+     | Haiku
++    | Plan9
+     | Other
+ 
+   (** [value] is the current os we're running on. *)
+diff --git a/otherlibs/stdune/src/platform_stubs.c b/otherlibs/stdune/src/platform_stubs.c
+index 9b08a65..4548be3 100644
+--- a/otherlibs/stdune/src/platform_stubs.c
++++ b/otherlibs/stdune/src/platform_stubs.c
+@@ -53,4 +53,13 @@ CAMLprim value stdune_is_haiku(value v_unit) {
+ #else
+   CAMLreturn(Val_false);
+ #endif
+-}
+\ No newline at end of file
++}
++
++CAMLprim value stdune_is_plan9(value v_unit) {
++  CAMLparam1(v_unit);
++#if defined(__plan9__)
++  CAMLreturn(Val_true);
++#else
++  CAMLreturn(Val_false);
++#endif
++}
+diff --git a/src/dune_scheduler/file_watcher.ml b/src/dune_scheduler/file_watcher.ml
+index de35c5a..cb55323 100644
+--- a/src/dune_scheduler/file_watcher.ml
++++ b/src/dune_scheduler/file_watcher.ml
+@@ -525,7 +525,7 @@ let select_watcher_backend () =
+   else (
+     match Platform.OS.value with
+     | Windows -> `Fswatch_win
+-    | Linux | Darwin | FreeBSD | OpenBSD | NetBSD | DragonFly | Haiku | Other ->
++    | Linux | Darwin | FreeBSD | OpenBSD | NetBSD | DragonFly | Haiku | Plan9 | Other ->
+       fswatch_backend ())
+ ;;
+ 
+diff --git a/src/dune_tui/dune_tui.ml b/src/dune_tui/dune_tui.ml
+index 3935e9a..cefdda3 100644
+--- a/src/dune_tui/dune_tui.ml
++++ b/src/dune_tui/dune_tui.ml
+@@ -394,6 +394,6 @@ let backend =
+   fun () ->
+     match (Platform.OS.value : Platform.OS.t) with
+     | Windows -> User_error.raise [ Pp.text "TUI is currently not supported on Windows." ]
+-    | Linux | Darwin | FreeBSD | OpenBSD | NetBSD | DragonFly | Haiku | Other ->
++    | Linux | Darwin | FreeBSD | OpenBSD | NetBSD | DragonFly | Haiku | Plan9 | Other ->
+       Lazy.force t
+ ;;

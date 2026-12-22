@@ -1,0 +1,69 @@
+From e20fdc86aa6ccbc93f89e76591787a9d9626fcc3 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 23:47:07 +0100
+Subject: [PATCH 5/8] stdune: readdir's file kind from d_stat on plan9
+
+plan9's dirent has no d_type and no DT_* constants; ape's readdir fills
+d_stat (opendir.c's _dirtostat), so the kind comes from its mode.
+UNKNOWN (7) makes the caller fall back to stat.
+---
+ otherlibs/stdune/src/readdir.c | 25 ++++++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/otherlibs/stdune/src/readdir.c b/otherlibs/stdune/src/readdir.c
+index 44c22f0..4f155d1 100644
+--- a/otherlibs/stdune/src/readdir.c
++++ b/otherlibs/stdune/src/readdir.c
+@@ -13,6 +13,9 @@
+ #include <errno.h>
+ #include <sys/types.h>
+ #include <dirent.h>
++#ifdef __plan9__
++#include <sys/stat.h>
++#endif
+ typedef struct dirent directory_entry;
+ 
+ static int is_dot_or_dot_dot(const char *name)
+@@ -21,6 +24,7 @@ static int is_dot_or_dot_dot(const char *name)
+     && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'));
+ }
+ 
++#ifndef __plan9__
+ value val_file_type(int typ) {
+   switch(typ)
+     {
+@@ -46,6 +50,23 @@ value val_file_type(int typ) {
+       return Val_int(7);
+     }
+ }
++#endif
++
++#ifdef __plan9__
++/* 9space: plan9's dirent has no d_type and no DT_* constants; ape's readdir
++   fills d_stat (opendir.c's _dirtostat), so the kind comes from its mode.
++   UNKNOWN (7) makes the caller fall back to stat. */
++static value val_file_type_plan9(mode_t m) {
++  if (S_ISREG(m)) return Val_int(0);
++  if (S_ISDIR(m)) return Val_int(1);
++  if (S_ISCHR(m)) return Val_int(2);
++  if (S_ISBLK(m)) return Val_int(3);
++  if (S_ISLNK(m)) return Val_int(4);
++  if (S_ISFIFO(m)) return Val_int(5);
++  if (S_ISSOCK(m)) return Val_int(6);
++  return Val_int(7);
++}
++#endif
+ 
+ CAMLprim value caml__dune_filesystem_stubs__readdir(value vd)
+ {
+@@ -73,7 +94,9 @@ CAMLprim value caml__dune_filesystem_stubs__readdir(value vd)
+   v_filename = caml_copy_string(e->d_name);
+   v_tuple = caml_alloc_small(2, 0);
+   Field(v_tuple, 0) = v_filename;
+-#ifndef __HAIKU__
++#ifdef __plan9__
++  Field(v_tuple, 1) = val_file_type_plan9(e->d_stat.st_mode);
++#elif !defined(__HAIKU__)
+   Field(v_tuple, 1) = val_file_type(e->d_type);
+ #else
+   Field(v_tuple, 1) = Val_int(7);

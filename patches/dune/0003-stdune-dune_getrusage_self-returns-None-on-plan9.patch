@@ -1,0 +1,37 @@
+From c6686e807d3fe0cb279126cf9cee66bd82204d9f Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 23:47:07 +0100
+Subject: [PATCH 3/8] stdune: dune_getrusage_self returns None on plan9
+
+plan9 has no getrusage. dune_trace's make_rusage_args omits the args when
+None; APE's wait4 fills rusage from the wait message.
+---
+ otherlibs/stdune/src/wait4_stubs.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/otherlibs/stdune/src/wait4_stubs.c b/otherlibs/stdune/src/wait4_stubs.c
+index 8a3279a..2b0e107 100644
+--- a/otherlibs/stdune/src/wait4_stubs.c
++++ b/otherlibs/stdune/src/wait4_stubs.c
+@@ -128,6 +128,14 @@ value dune_wait4(value v_pid, value flags) {
+   CAMLreturn(caml_alloc_some_compat(res));
+ }
+ 
++#ifdef __plan9__
++/* 9space: plan9 has no getrusage; dune_trace handles None (rusage args
++   omitted from trace events). wait4 fills rusage from the wait message. */
++CAMLprim value dune_getrusage_self(value unit) {
++  (void)unit;
++  return Val_none;
++}
++#else
+ CAMLprim value dune_getrusage_self(value unit) {
+   CAMLparam1(unit);
+   struct rusage ru;
+@@ -136,5 +144,6 @@ CAMLprim value dune_getrusage_self(value unit) {
+   }
+   CAMLreturn(caml_alloc_some_compat(alloc_resource_usage(&ru)));
+ }
++#endif
+ 
+ #endif

@@ -1,0 +1,24 @@
+From a427d3b1eae7b25d08d6055c79c002c233d1ec80 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 23:47:07 +0100
+Subject: [PATCH 1/8] stdune: stat timestamps of second precision on plan9
+
+APE's struct stat has only st_atime/st_mtime/st_ctime (seconds); the
+second-precision branch treats them like the Windows/HAIKU ones.
+---
+ otherlibs/stdune/src/time_stubs.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/otherlibs/stdune/src/time_stubs.c b/otherlibs/stdune/src/time_stubs.c
+index 64c9372..45384ae 100644
+--- a/otherlibs/stdune/src/time_stubs.c
++++ b/otherlibs/stdune/src/time_stubs.c
+@@ -42,7 +42,7 @@ static int64_t dune_time_stat_timestamp_ns(int64_t sec, int64_t nsec)
+   return (sec * 1000000000LL) + nsec;
+ }
+ 
+-#if defined(_WIN32) || defined(__HAIKU__)
++#if defined(_WIN32) || defined(__HAIKU__) || defined(__plan9__)
+ #define DUNE_TIME_STAT_TIMESTAMP_NS(stat, prefix) \
+   dune_time_stat_timestamp_ns((int64_t) (stat)->st_##prefix##time, 0)
+ #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) \

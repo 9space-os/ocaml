@@ -1,0 +1,108 @@
+From 0268a000758d87d7e7c514d70a1edb720a821b83 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Tue, 22 Dec 2026 06:36:25 +0100
+Subject: [PATCH 8/8] dune_scheduler: process completion and signals on plan9
+
+APE stubs sigwait out with ENOSYS, so the signal watcher's wait fails, and a
+thread blocked in a syscall never reaches a safe point to run OCaml signal
+handlers, so it cannot be woken by notes either. Completion must be reaped on
+the main thread instead, the proc that forked: APE's sigchld queue feeds
+wait_unix.
+
+The signal watcher mirrors the Windows pipe on plan9: the SIGINT handler
+writes a byte, the waiter reads it, retrying on EINTR since a note interrupts
+the blocked read. Only SIGINT reaches a handler; SIGQUIT and SIGTERM have
+none, so APE's default action ends the process. The event queue polls rather
+than blocks on the condition variable, so the main thread reaps finished
+children; each sleep enters a blocking section, which keeps the handler
+running. The watcher is not killed and joined at shutdown, since its no-op
+interrupt handler cannot wake the pipe read; APE ends a program's other
+threads at exit, so it ends with the process.
+---
+ src/dune_scheduler/event.ml          | 19 +++++++++++++++++--
+ src/dune_scheduler/scheduler.ml      |  7 +++++--
+ src/dune_scheduler/signal_watcher.ml | 18 ++++++++++++++++--
+ 3 files changed, 38 insertions(+), 6 deletions(-)
+
+diff --git a/src/dune_scheduler/event.ml b/src/dune_scheduler/event.ml
+index cdf8b3c..0500bb1 100644
+--- a/src/dune_scheduler/event.ml
++++ b/src/dune_scheduler/event.ml
+@@ -166,8 +166,23 @@ module Queue = struct
+       | Some event -> event
+     and wait () =
+       q.got_event <- false;
+-      Condition.wait q.cond q.mutex;
+-      loop ()
++      if Platform.OS.value = Platform.OS.Plan9
++      then (
++        (* A thread blocked in [Condition.wait] cannot run OCaml signal
++           handlers (it never reaches a safe point), so on Plan 9 nothing
++           can wake it: [send_job_completed_ready] would never reach this
++           thread. Poll instead: sleep briefly (each iteration of
++           [Unix.sleepf] enters a blocking section and runs pending
++           handlers), then ask the scheduler to reap finished children via
++           the [job_complete_ready] event. *)
++        Mutex.unlock q.mutex;
++        Unix.sleepf 0.01;
++        Mutex.lock q.mutex;
++        q.job_complete_ready <- true;
++        loop ())
++      else (
++        Condition.wait q.cond q.mutex;
++        loop ())
+     in
+     let ev = loop () in
+     Mutex.unlock q.mutex;
+diff --git a/src/dune_scheduler/scheduler.ml b/src/dune_scheduler/scheduler.ml
+index 42ca377..9b765f7 100644
+--- a/src/dune_scheduler/scheduler.ml
++++ b/src/dune_scheduler/scheduler.ml
+@@ -397,8 +397,11 @@ let kill_and_wait_for_all_processes t =
+       next ());
+   (* This silliness is needed because we have tests that run the scheduler
+      more than once per process. Such tests require the signal watcher to be
+-     reset with the correct event queue. *)
+-  if not Sys.win32
++     reset with the correct event queue. On Plan 9 the signal watcher is
++     blocked reading its pipe and the interrupt signal has a no-op handler,
++     so it cannot be woken; it ends with the process when dune exits (APE
++     ends a program's other threads at exit). *)
++  if not Sys.win32 && Platform.OS.value <> Platform.OS.Plan9
+   then (
+     Pid.kill_exn (Pid.me ()) `Pid Thread0.signal_watcher_interrupt;
+     Thread.join t.signal_watcher);
+diff --git a/src/dune_scheduler/signal_watcher.ml b/src/dune_scheduler/signal_watcher.ml
+index 058cf1d..15902fd 100644
+--- a/src/dune_scheduler/signal_watcher.ml
++++ b/src/dune_scheduler/signal_watcher.ml
+@@ -25,13 +25,27 @@ let warning =
+ external sys_exit : int -> _ = "caml_sys_exit"
+ 
+ let signal_waiter () =
+-  if Sys.win32
++  if Sys.win32 || Platform.OS.value = Platform.OS.Plan9
+   then (
++    (* Windows has no sigwait, and on Plan 9 APE stubs sigwait out with
++       ENOSYS; a thread blocked in a syscall also cannot run OCaml signal
++       handlers (it never reaches a safe point). As on Windows, the SIGINT
++       handler writes one byte to a pipe and the waiter reads it. On Plan
++       9 only SIGINT reaches a handler (ptyfs posts an "interrupt" note,
++       and APE delivers notes regardless of the signal mask); SIGQUIT and
++       SIGTERM have no handler, so APE's default action ends the process,
++       as with any Plan 9 program. A note interrupts the blocked read with
++       EINTR before the handler has written, so the read retries. *)
+     let r, w = Unix.pipe ~cloexec:true () in
+     let buf = Bytes.create 1 in
+     Sys.set_signal Sys.sigint (Signal_handle (fun _ -> assert (Unix.write w buf 0 1 = 1)));
+     Staged.stage (fun () ->
+-      assert (Unix.read r buf 0 1 = 1);
++      let rec read () =
++        try Unix.read r buf 0 1
++        with
++        | Unix.Unix_error (Unix.EINTR, _, _) -> read ()
++      in
++      assert (read () = 1);
+       Signal.Int))
+   else Staged.stage (fun () -> Thread.wait_signal signos |> Signal.of_int)
+ ;;

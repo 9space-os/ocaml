@@ -1,0 +1,26 @@
+From c9e35cdd072d18aa4ff88135dac0b6601a029532 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 23:47:07 +0100
+Subject: [PATCH 6/8] lev: include sys/wait.h for the WIF* macros
+
+The BSD-only include left them to whatever pulled sys/wait.h in on Linux;
+glibc and APE both have it for all non-Windows.
+---
+ src/lev/src/lev_stubs.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/lev/src/lev_stubs.c b/src/lev/src/lev_stubs.c
+index 9656c01..44979d7 100644
+--- a/src/lev/src/lev_stubs.c
++++ b/src/lev/src/lev_stubs.c
+@@ -10,7 +10,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #endif
+-#if (defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__))
++#if !defined(_WIN32)
++/* 9space: sys/wait.h for the WIF* macros below (glibc and APE both have it;
++   the BSD-only include left them to whatever pulled it in on Linux) */
+ #include <sys/wait.h>
+ #endif
+ #define TAG_WEXITED 0

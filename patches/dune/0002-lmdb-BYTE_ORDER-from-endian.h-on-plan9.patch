@@ -1,0 +1,29 @@
+From cb589f9b3c3deca367f8fccd60ae46e94d9786e1 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Mon, 21 Dec 2026 23:47:07 +0100
+Subject: [PATCH 2/8] lmdb: BYTE_ORDER from endian.h on plan9
+
+APE has no netinet/in.h; ape/endian.h defines BYTE_ORDER LITTLE_ENDIAN.
+---
+ vendor/ocaml-lmdb/mdb.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/vendor/ocaml-lmdb/mdb.c b/vendor/ocaml-lmdb/mdb.c
+index cf87edd..5f2d088 100644
+--- a/vendor/ocaml-lmdb/mdb.c
++++ b/vendor/ocaml-lmdb/mdb.c
+@@ -156,8 +156,12 @@ typedef SSIZE_T	ssize_t;
+ #endif
+ 
+ #if !(defined(BYTE_ORDER) || defined(__BYTE_ORDER))
+-#include <netinet/in.h>
+-#include <resolv.h>	/* defines BYTE_ORDER on HPUX and Solaris */
++# ifdef __plan9__
++#  include <endian.h>
++# else
++#  include <netinet/in.h>
++#  include <resolv.h>	/* defines BYTE_ORDER on HPUX and Solaris */
++# endif
+ #endif
+ 
+ #if defined(__FreeBSD__) && defined(__FreeBSD_version) && __FreeBSD_version >= 1100110

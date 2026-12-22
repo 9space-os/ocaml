@@ -1,10 +1,11 @@
 #!/bin/bash
-# Download OCaml's release (sources.txt) to dl/, check it against sha256.txt (OCaml
-# publishes no signatures; the sum is GitHub's digest of the release asset), unpack it
-# to ocaml/ and make that a repository of its own: the release as the commit tagged
-# with its version (ocaml/VERSION), the port on the branch plan9 from patches/ocaml
-# (git am).  scripts/patches.sh writes the patches back after a commit there.
-# ocaml/ is left as it is if it exists.
+# Download the sources of the tools (sources.txt) to dl/, check them against
+# sha256.txt (they publish no signatures; the sum is GitHub's digest of the
+# release asset), unpack each to its directory and make that a repository of its
+# own: the release as the commit tagged with its version, the port on the branch
+# plan9 from patches/$name (git am).  scripts/patches.sh writes the patches back
+# after a commit there.  The version is the release's VERSION file, else the
+# (version ...) of dune-project.  A directory is left as it is if it exists.
 # usage: ./fetch.sh
 set -e
 cd "$(dirname "$0")"
@@ -19,7 +20,10 @@ while IFS=$'\t' read -r name url; do
 	[ -d "$name" ] && { echo "fetch: $name/ is there, left as it is"; continue; }
 	mkdir "$name.tmp"
 	tar -xf "$f" -C "$name.tmp" --strip-components=1
-	ver=$(head -1 "$name.tmp/VERSION")
+	ver=
+	[ -f "$name.tmp/VERSION" ] && ver=$(head -1 "$name.tmp/VERSION")
+	[ -n "$ver" ] || ver=$(sed -n 's/^(version \([^)]*\)).*/\1/p' "$name.tmp/dune-project" | head -1)
+	[ -n "$ver" ] || { echo "fetch: $name: no version (VERSION, dune-project)" >&2; exit 1; }
 	(cd "$name.tmp" && git init -q -b release && git add -A &&
 	 git -c user.name=release -c user.email=release@localhost commit -qm "$ver (the release archive)" &&
 	 git tag "$ver" && git switch -q -c plan9 &&
