@@ -1,0 +1,34 @@
+From 19d58a7a375107bb7ea68f7dbda4d409062d0939 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 12:55:08 +0100
+Subject: [PATCH 4/4] riscv: no compressed jumps in a switch's jump table
+
+The code jumps to table + 4 * index, but with the C extension the
+assembler makes the table's j 2 bytes long: a larger match went to a
+wrong address.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ asmcomp/riscv/emit.mlp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/asmcomp/riscv/emit.mlp b/asmcomp/riscv/emit.mlp
+index a08d9f9..5a82984 100644
+--- a/asmcomp/riscv/emit.mlp
++++ b/asmcomp/riscv/emit.mlp
+@@ -570,10 +570,14 @@ let emit_instr env i =
+       `	slli	t0, {emit_reg i.arg.(0)}, 2\n`;
+       `	add	{emit_reg reg_tmp}, {emit_reg reg_tmp}, t0\n`;
+       `	jr	{emit_reg reg_tmp}\n`;
++      (* 4 bytes an entry: no compressed jumps in the table *)
++      `	.option push\n`;
++      `	.option norvc\n`;
+       `{emit_label lbl}:\n`;
+       for i = 0 to Array.length jumptbl - 1 do
+         `	j	{emit_label jumptbl.(i)}\n`
+-      done
++      done;
++      `	.option pop\n`
+   | Lentertrap ->
+       ()
+   | Ladjust_trap_depth { delta_traps } ->

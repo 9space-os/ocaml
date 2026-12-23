@@ -29,7 +29,7 @@ args=(-x "/tests/ocamlopt=$N" -x "/tests/hello.ml=$TOP/tests/prog/hello.ml"
 	-D "/$A/lib.gcc=$TREE/$A/lib.gcc" -D "/$A/include=$TREE/$A/include"
 	-D "/sys/include=$TREE/sys/include")
 cmds=(
-	"bind -a /$A/gnu/bin /bin"
+	"bind -b /$A/gnu/bin /bin"
 	"cp /tests/hello.ml /tmp; cd /tmp; /tests/ocamlopt -nostdlib -I /tests/ocaml -c hello.ml >[2=1]; if(test -f /tmp/hello.cmx) echo compile ok; if not echo compile FAIL"
 	"cd /tmp; /tests/ocamlopt -nostdlib -I /tests/ocaml -o /tmp/hello /tmp/hello.cmx >[2=1]; if(test -x /tmp/hello) echo link ok; if not echo link FAIL"
 	"/tmp/hello >/tmp/hello.out >[2=1]; if(~ \$status '') echo run ok; if not echo run FAIL"

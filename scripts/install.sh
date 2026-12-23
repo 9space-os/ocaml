@@ -56,7 +56,7 @@ cp "$B/native/bin/ocaml" "$D/bin/ocaml"
 "$STRIP" -o "$D/bin/ocamlyacc" "$ocamlyacc"
 "$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
 "$STRIP" -o "$D/bin/dune" "$B/dune/bin/dune"
-# opam when the guest build has run (build.sh opam); skipped otherwise, so an
+# opam when it is built (build.sh opam); skipped otherwise, so an
 # install before that stage still succeeds
 opam=
 if [ -x "$B/opam/bin/opam" ]; then
@@ -91,8 +91,8 @@ R
 if [ -n "$opam" ]; then
 	{
 		echo ""
-		echo "bin/opam is opam, the OCaml package manager (scripts/build.sh opam, built"
-		echo "in the guest). It runs with the OCaml tools and gcc on PATH (the binds above)"
+		echo "bin/opam is opam, the OCaml package manager. It runs with the OCaml tools and gcc"
+		echo "on PATH (the binds above)"
 		echo "and fetches with hget(1): webfs(4) must run. PATH and HOME must be set:"
 		echo "	PATH=/bin HOME=\$home opam init --bare"
 		echo "Repositories over HTTP only: rsync, git and hg ones need those commands."

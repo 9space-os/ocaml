@@ -1,7 +1,7 @@
 # 9space-ocaml
 
-OCaml 5.5 for 9space: native code for amd64 (arm64 and riscv64 to follow: OCaml 5
-has native backends for them; 386 would be bytecode only), cross-compiled on Linux,
+OCaml 5.5 for 9space, with dune and opam: native code for amd64, arm64 and riscv64
+(no 386: OCaml 5 has no 32-bit native backend), cross-compiled on Linux,
 for the gcc-built tree (`TREE` of 9space's `dist/paths.env`). Programs are static
 ELF over APE, linked by toolchain/gcc's cross gcc (`GCC_DIR`); ocamlopt itself
 runs on 9space (`scripts/build.sh native`).
@@ -47,7 +47,7 @@ Bytecode runs with the target's `ocamlrun` (`build/amd64/cross/bin/ocamlrun`, a 
 program): `ocamlrun prog.byte` on 9space.
 
 On 9space, ocamlopt itself runs (native): with toolchain/gcc's native gcc on the
-PATH (`bind -a /amd64/gnu/bin /bin`), `build/amd64/native/bin/ocamlopt -nostdlib -I
+PATH (`bind -b /amd64/gnu/bin /bin`), `build/amd64/native/bin/ocamlopt -nostdlib -I
 build/amd64/cross/lib/ocaml -o hello hello.ml` compiles, links and runs a program on
 9front; `-nostdlib -I` because the standard-library path baked in is the build
 machine's.

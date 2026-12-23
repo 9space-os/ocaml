@@ -13,29 +13,23 @@
 #          ocamllex, the lexer generator. The target libraries of the cross
 #          stage (their .cmxa/.cmi, uncompressed) linked by the cross ocamlopt,
 #          the REPL by the cross ocamlc (bytecode); on 9front they assemble and
-#          link with $objtype-gcc (bind -a /$objtype/gnu/bin /bin, toolchain/gcc's
+#          link with $objtype-gcc (bind -b /$objtype/gnu/bin /bin, toolchain/gcc's
 #          native gcc)
 #   dune:   dune itself for $objtype, from dune/ (branch plan9), in
 #          build/$objtype/dune/bin/dune: boot/bootstrap.ml runs under the host
 #          toplevel and compiles all of dune with the cross compiler through a
 #          wrapper dir on PATH ($T-gcc for its C stubs and asm); the .exe the
 #          bootstrap names its output with is dropped (plan9 executables have none)
-#   opam:   opam itself for $objtype, built in the guest (out/../tests run there):
-#          the source is prepared on the host (scripts/opam-src.sh, the 23 vendored
-#          libraries from the release's archives, no network), the guest binds the
-#          build's own tools (build/$objtype/native, dune, the standard library at
-#          the baked path, toolchain/gcc's native gcc, the tree's plan9.ld and ape)
-#          and dune builds src/client/opamMain.exe; menhir is built first (the
-#          opam-file-format parser needs the menhir binary on PATH). The binary
-#          comes back from the guest's disk (debugfs), stripped. Needs the native
-#          gcc installed (toolchain/gcc, out/$objtype/$objtype/gnu).
+#   opam:   opam itself for $objtype, cross-compiled with dune (built for the build
+#          machine first, in build/host/dune) from build/$objtype/opam-src, which
+#          scripts/opam-src.sh prepares, to build/$objtype/opam/bin/opam
 # A stage's log is logs/$objtype-STAGE.log (host: logs/host.log).
 # usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune|opam...
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# GCC_DIR, ...
 A=${objtype:-amd64}
-# OCaml 5 has native code for these; 386 would be bytecode only (no port yet)
+# OCaml 5 has native code for these; no 386 (it would be bytecode only)
 case $A in
 amd64)	T=x86_64-pc-plan9 ;;
 arm64)	T=aarch64-pc-plan9 ;;
@@ -106,10 +100,20 @@ native() {
 	local stdlib=(-set-runtime-default "standard_library_default=/$A/ocaml/lib/ocaml")
 	local strip=$GCC_DIR/build/$A/cross/bin/$T-strip
 	mkdir -p "$b/native/bin"
+	# The programs' main modules: the cross stage leaves the build machine's objects of
+	# them (crossopt compiles only the compilerlibs again for the target), which link
+	# by chance where both have the same processor. Compiled here for $T, and put in
+	# place of those installcross installed. ocamlmklib's it does not compile at all.
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
+		"${inc[@]}" -I toplevel/native -g -c driver/optmain.ml driver/main.ml toplevel/topstart.ml \
+		tools/ocamldep.ml tools/objinfo.ml tools/ocamlmklib.ml &&
+	 cp driver/{optmain,main}.{cmx,o} toplevel/topstart.o "$b/cross/lib/ocaml/compiler-libs/") \
+		> "$log" 2>&1 ||
+		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
 		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlopt" \
 		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamloptcomp.cmxa driver/optmain.cmx) \
-		> "$log" 2>&1 ||
+		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
 		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamlc" \
@@ -117,9 +121,7 @@ native() {
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	# dune's toolchain check (ocaml_toolchain.ml's make) requires ocaml, ocamldep,
-	# ocamlmklib and ocamlobjinfo next to ocamlc; link them the same way. The cross
-	# stage compiles tools/ocamldep.cmx and tools/objinfo.cmx but not ocamlmklib,
-	# so compile its main module (tools/ocamlmklib.ml) first. The toplevel is the
+	# ocamlmklib and ocamlobjinfo next to ocamlc; link them the same way. The toplevel is the
 	# bytecode REPL (upstream OCaml's default ocaml): the native REPL (ocamlnat)
 	# evaluates each phrase by linking a camlTOP*.so through Config.mkdll, which
 	# configure sets to "shared-libs-not-available" on plan9 (no dynlink by design,
@@ -127,10 +129,6 @@ native() {
 	# directly and needs no dynlink. Its inputs — the compilerlibs .cma and
 	# toplevel/topstart.cmo — are cross-stage artifacts (OCAMLC/LINKC in the cross
 	# log), so nothing of the toplevel is recompiled here.
-	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
-		"${inc[@]}" -c tools/ocamlmklib.ml) \
-		>> "$log" 2>&1 ||
-		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
 		"${inc[@]}" "${stdlib[@]}" -g -o "$b/native/bin/ocamldep" \
 		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamlbytecomp.cmxa tools/ocamldep.cmx) \
@@ -243,101 +241,61 @@ dune() {
 	echo "build.sh dune: $b/dune/bin/dune"
 }
 
-# opam is built in the guest, not on the build machine: opam's own Makefile recipe
-# (configure + clone + dune-local) does not run on plan9, and its C stubs and its
-# menhir parser need the plan9 toolchain. The source is prepared on the host
-# (scripts/opam-src.sh: the 23 vendored libraries from the release's archives, the
-# guest has no bash, tar, patch or md5sum). The guest binds the build's own tools —
-# no installed tree — so this stage needs nothing but the build's outputs and
-# toolchain/gcc's native gcc; scripts/install.sh then installs the binary next to
-# dune. menhir is built first in the same guest run: opam-file-format's parser is a
-# (menhir ...) stanza with no fallback, so the menhir binary must be on PATH.
+# dune for the build machine, from the same source (dune/), for the opam stage; kept
+# in build/host/dune while its source has not changed
+hostdune() {
+	local h=$TOP/build/host log=$TOP/logs/host-dune.log
+	local rev
+	rev=$(git -C "$TOP/dune" stash create)
+	rev=$(git -C "$TOP/dune" rev-parse "${rev:-HEAD}^{tree}")
+	[ "$(cat "$h/dune/tree" 2>/dev/null)" != "$rev" ] || return 0
+	rm -rf "$h/dune" "$h/dune-src"
+	mkdir -p "$h/dune/bin" "$h/dune-src"
+	rsync -a --exclude .git "$TOP/dune/" "$h/dune-src/"
+	(cd "$h/dune-src" && PATH=$HOSTINST/bin:$PATH ocaml boot/bootstrap.ml) > "$log" 2>&1 ||
+		{ echo "build.sh opam: the host's dune failed, $log" >&2; exit 1; }
+	cp "$h/dune-src/_boot/dune.exe" "$h/dune/bin/dune"
+	rm -rf "$h/dune-src"
+	echo "$rev" > "$h/dune/tree"
+}
+
+# opam's own recipe (configure, clone) wants a network and a Unix; scripts/opam-src.sh
+# prepares its source with the vendored libraries, and dune cross-compiles it: -x plan9
+# builds what runs during the build (menhir, the generators) with the host's compiler
+# in _build/default and opam with the cross compiler in _build/default.plan9. dune takes
+# the two compilers from a findlib.conf (no ocamlfind needed): NAME the host's,
+# NAME(plan9) the target's; ocamlopt it finds next to each ocamlc.
 opam() {
-	local b=$TOP/build/$A log=$TOP/logs/$A-opam.log
-	export objtype=$A
-	[ -x "$b/native/bin/ocamlopt" ] || { echo "build.sh opam: no $b/native/bin, run build.sh native" >&2; exit 1; }
-	[ -x "$b/dune/bin/dune" ] || { echo "build.sh opam: no $b/dune/bin/dune, run build.sh dune" >&2; exit 1; }
-	[ -d "$b/cross/lib/ocaml" ] || { echo "build.sh opam: no $b/cross/lib/ocaml, run build.sh cross" >&2; exit 1; }
-	[ -e "$b/cross/bin/ocamlrun" ] || { echo "build.sh opam: no $b/cross/bin/ocamlrun, run build.sh cross" >&2; exit 1; }
-	[ -e "$b/cross/bin/ocamlyacc" ] || { echo "build.sh opam: no $b/cross/bin/ocamlyacc, run build.sh cross" >&2; exit 1; }
+	local b=$TOP/build/$A log=$TOP/logs/$A-opam.log t
+	[ -x "$b/cross/bin/ocamlc" ] || { echo "build.sh opam: no $b/cross, run build.sh cross" >&2; exit 1; }
+	[ -x "$HOSTINST/bin/ocaml" ] || { echo "build.sh opam: no host OCaml, run build.sh host" >&2; exit 1; }
 	[ -d "$TOP/opam" ] || { echo "build.sh opam: no opam/, run fetch.sh" >&2; exit 1; }
-	local GCC9OUT=${GCC9OUT:-$GCC_DIR/out/$A/$A/gnu}
-	[ -d "$GCC9OUT/bin" ] || { echo "build.sh opam: no $GCC9OUT/bin (toolchain/gcc's native gcc)" >&2; exit 1; }
-	# the source, prepared on the host
-	"$TOP/scripts/opam-src.sh" "$b/opam-src" > "$log" 2>&1 ||
+	hostdune
+	objtype=$A "$TOP/scripts/opam-src.sh" "$b/opam-src" > "$log" 2>&1 ||
 		{ echo "build.sh opam: opam-src.sh failed, $log" >&2; exit 1; }
-	# The guest binds the build's tools and the standard library at the baked path
-	# /$objtype/ocaml/lib/ocaml (build.sh native's -set-runtime-default), toolchain/gcc's
-	# native gcc, and the tree's linker bits (plan9.ld, ape, headers). guest.sh -D puts
-	# each dir on an ext4 disk and creates the bind point in the root; dune writes _build
-	# into the project root, so the builds run from the disk path itself (a plain dir on
-	# ext4srv, creation allowed), not a bind point. /tmp on the same disk holds menhir
-	# and the binary. opam-src is the 8th -D: /n/disk/d8.
-	# ocamlyacc and ocamlrun (the cross stage's) are -x'd into /$objtype/bin, not /bin:
-	# the namespace binds /$cputype/bin to /bin (bind /$cputype/bin /bin), which hides the
-	# root's own /bin, so a file placed at /bin is never seen. /$objtype/bin is what /bin
-	# is; menhir's front and opam's parsers call ocamlyacc, and bytecode runs via ocamlrun.
-	local SRC=/n/disk/d8
-	local args=(-D "/native=$b/native"
-		-D "/dune=$b/dune"
-		-D "/$A/ocaml/lib/ocaml=$b/cross/lib/ocaml"
-		-D "/$A/gnu=$GCC9OUT"
-		-x "/$A/plan9.ld=$TREE/$A/plan9.ld"
-		-D "/$A/lib.gcc=$TREE/$A/lib.gcc" -D "/$A/include=$TREE/$A/include"
-		-D "/sys/include=$TREE/sys/include"
-		-x "/$A/bin/ocamlrun=$b/cross/bin/ocamlrun"
-		-x "/$A/bin/ocamlyacc=$b/cross/bin/ocamlyacc"
-		-D "/opam=$b/opam-src")
-	# 9front's rc: "=" is not a word character, so a word mid-command may not contain an
-	# unquoted "=" (the dune flags are quoted). $status is the process's exit message,
-	# empty on a normal exit. The guest's rc exports no PATH; dune finds the tools through
-	# it: /bin for the OCaml and gcc tools, and /tmp for menhir (built below) during
-	# opam's build. The menhir build needs no menhir on PATH (it self-bootstraps).
-	# menhir sits under opam's source root (src_ext/menhir): dune's root walk-up
-	# (workspace_root.ml's find) would find opam's dune-project one level up and, at
-	# equal priority, let it replace menhir's — the root would become opam's and the
-	# whole tree scanned. --root makes menhir its own root explicitly (kind Explicit,
-	# no walk-up), as tests/menhir.sh does by giving menhir its own disk; cwd is the
-	# menhir dir, so the target resolves there and _build lands in it too.
-	# plan 9's ar sits in /bin (the /$objtype/bin base); the binutils ar that bind -a
-	# appends is shadowed by it, and ocamlmklib runs "ar rcs" (ocamlmklib.ml), which
-	# plan 9's ar rejects (no s flag). Bind GNU ar over /bin/ar so bare ar is the GNU
-	# one; a GNU-ar-format archive links fine in the guest (menhir already does).
-	local cmds=(
-		"bind -a /$A/gnu/bin /bin"
-		"bind /$A/gnu/bin/ar /bin/ar"
-		"bind -a /native/bin /bin"
-		"bind -a /dune/bin /bin"
-		"HOME=/tmp"
-		"PATH=/bin"
-		"cd $SRC/src_ext/menhir"
-		"dune build --root $SRC/src_ext/menhir '--profile=release' executable/stage2/main.exe >[2=1]"
-		"if(test -f $SRC/src_ext/menhir/_build/default/executable/stage2/main.exe) echo menhir ok; if not echo menhir FAIL"
-		"cp $SRC/src_ext/menhir/_build/default/executable/stage2/main.exe /tmp/menhir"
-		"chmod +x /tmp/menhir"
-		"PATH=/bin:/tmp"
-		"cd $SRC"
-		"dune build '--profile=release' src/client/opamMain.exe >[2=1]"
-		"if(test -f $SRC/_build/default/src/client/opamMain.exe) echo opam ok; if not echo opam FAIL"
-		"cp $SRC/_build/default/src/client/opamMain.exe /tmp/opam.bin"
-	)
-	local img=$TOP/logs/$A-opam.img
-	rm -f "$img"
-	MEM=${MEM:-2048} DISKMB=${DISKMB:-8192} CMDWAIT=${CMDWAIT:-3600} GUEST_TIMEOUT=${GUEST_TIMEOUT:-7200} \
-		KEEPDISK=$img "$RUST_DIR/tests/guest.sh" "${args[@]}" -- "${cmds[@]}" \
-		>> "$log" 2>&1
-	grep -E '^(menhir|opam) (ok|FAIL)' "$log" || true
-	grep -q '^menhir ok' "$log" ||
-		{ echo "build.sh opam: the menhir build did not succeed, $log" >&2; tail -40 "$log" >&2; exit 1; }
-	grep -q '^opam ok' "$log" ||
-		{ echo "build.sh opam: the opam build did not succeed, $log" >&2; tail -40 "$log" >&2; exit 1; }
-	mkdir -p "$b/opam/bin"
-	rm -f "$b/opam/bin/opam"
-	debugfs -R "dump /work/opam.bin $b/opam/bin/opam" "$img" 2>/dev/null ||
-		{ echo "build.sh opam: debugfs could not dump /work/opam.bin from $img" >&2; exit 1; }
-	rm -f "$img"
-	chmod 755 "$b/opam/bin/opam"	# debugfs dump leaves no x bit
+	rm -rf "$b/findlib" "$b/opam"
+	mkdir -p "$b/findlib/findlib.conf.d" "$b/opam/bin"
+	{
+		echo "path=\"$HOSTINST/lib/ocaml\""
+		echo "path(plan9)=\"$b/cross/lib/ocaml\""
+		echo "ocaml=\"$HOSTINST/bin/ocaml\""
+		for t in ocamlc ocamldep ocamlmklib ocamlobjinfo; do
+			echo "$t=\"$HOSTINST/bin/$t\""
+			echo "$t(plan9)=\"$b/cross/bin/$t\""
+		done
+	} > "$b/findlib/findlib.conf"
+	cp "$b/findlib/findlib.conf" "$b/findlib/findlib.conf.d/plan9.conf"
+	local exe=_build/default.plan9/src/client/opamMain.exe
+	# GIT_CEILING_DIRECTORIES: opam asks git for its own revision, not for this repository's
+	(cd "$b/opam-src" &&
+	 GIT_CEILING_DIRECTORIES=$b DUNE_CACHE=disabled OCAMLFIND_CONF=$b/findlib/findlib.conf \
+	 PATH=$HOSTINST/bin:$GCC_DIR/build/$A/cross/bin:$PATH \
+		"$TOP/build/host/dune/bin/dune" build -j "$J" -x plan9 --profile=release $exe) >> "$log" 2>&1 ||
+		{ echo "build.sh opam: failed, $log" >&2; exit 1; }
+	cp "$b/opam-src/$exe" "$b/opam/bin/opam"
+	chmod 755 "$b/opam/bin/opam"
 	"$GCC_DIR/build/$A/cross/bin/$T-strip" "$b/opam/bin/opam"
+	rm -rf "$b/opam-src/_build"
 	echo "build.sh opam: $b/opam/bin/opam"
 }
 

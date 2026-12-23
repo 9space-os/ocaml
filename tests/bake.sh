@@ -33,7 +33,7 @@ args=(-x "/tests/hello.ml=$TOP/tests/prog/hello.ml"
 	-D "/$A/lib.gcc=$TREE/$A/lib.gcc" -D "/$A/include=$TREE/$A/include"
 	-D "/sys/include=$TREE/sys/include")
 cmds=(
-	"bind -a /$A/gnu/bin /bin"
+	"bind -b /$A/gnu/bin /bin"
 	"cp /tests/hello.ml /tmp; cd /tmp"
 	"/$A/ocaml/bin/ocamlopt -o /tmp/hello /tmp/hello.ml >[2=1]; if(test -f /tmp/hello) echo compile ok; if not echo compile FAIL"
 	"/tmp/hello >/tmp/hello.out >[2=1]; if(~ \$status '') echo run ok; if not echo run FAIL"

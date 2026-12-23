@@ -1,6 +1,6 @@
 #!/bin/bash
-# Prepare the opam source for the guest build, on the host (bash, tar, patch,
-# md5sum; the guest has none of these). Mirrors opam's src_ext/Makefile recipe
+# Prepare the opam source for the build (scripts/build.sh opam) with bash, tar, patch
+# and md5sum. Mirrors opam's src_ext/Makefile recipe
 # (clone + ext-ignore) without the network: the 23 vendored libraries come from
 # the release's own archives in opam/src_ext/archives/ (not in git archive HEAD).
 #   git archive HEAD of opam/ (branch plan9) into the output, then for each lib

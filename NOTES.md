@@ -117,7 +117,7 @@ uncompressed small magic (`84 95 a6 be`), none of the 72 `.cmi` carry a zstd fra
 ### On 9front
 
 ocamlopt assembles and links with `$objtype-gcc` — toolchain/gcc's native gcc at
-`/$objtype/gnu` (`bind -a /$objtype/gnu/bin /bin`), plus the tree's `plan9.ld`,
+`/$objtype/gnu` (`bind -b /$objtype/gnu/bin /bin`), plus the tree's `plan9.ld`,
 `lib.gcc`, `include`. `tests/native.sh` runs it in a guest: it compiles, links
 and runs `tests/prog/hello.ml` (compile ok, link ok, run ok; "hello from OCaml
 5.5.2 on Unix (64-bit)").
@@ -317,9 +317,9 @@ and prints "1+2". All five stages and both output lines must be there.
 
 ## Part 7 (2026-12-23): opam
 
-opam 2.6.1, built in the guest by `build.sh opam` (menhir first, then
-`src/client/opamMain.exe` with dune; 13 min), with the vendored libraries
-`scripts/opam-src.sh` prepares. debugfs' dump leaves no x bit: build.sh sets it.
+opam 2.6.1, `src/client/opamMain.exe` built with dune, with the vendored libraries
+`scripts/opam-src.sh` prepares. At first built in the guest (13 min); cross-compiled
+since Part 8.
 
 - GNU ar over `/bin/ar` in the build: ocamlmklib runs `ar rcs`, which 9front's ar
   refuses.
@@ -337,3 +337,27 @@ version, init --bare, repo list, list, an empty switch, install, the installed f
 Limits: HTTP repositories only (local ones need rsync; git, hg and darcs theirs), no
 depexts, no sandbox. Packages whose build runs make or a configure script are not tried,
 nor is a compiler from the repository: its packages build OCaml from its own release.
+
+## Part 8 (2026-12-23): arm64 and riscv64
+
+- **main modules**: crossopt compiles only the compilerlibs again for the target;
+  `driver/optmain.o`, `driver/main.o` and `toplevel/topstart.o` stay the build
+  machine's. On amd64 they linked by chance, for arm64 ld refused them ("file in wrong
+  format"). `build.sh native` compiles them with the cross compiler, and puts them into
+  the installed compiler-libs.
+- **riscv64, jump tables**: `Lswitch` jumps to table + 4 * index, but the assembler
+  makes the table's `j` 2 bytes long where the target has compressed instructions (RVC):
+  every larger match landed in a wrong place (illegal instruction, faults in Printf).
+  The table is in `.option norvc` now. A candidate for upstream.
+- **opam** is cross-compiled for all three: `dune build -x plan9` with a dune for the
+  build machine (`build/host/dune`) and a findlib.conf that names the host's and the
+  target's tools. menhir and the generators run on the build machine. About a minute;
+  in the guest it took 13, and emulated arm64 and riscv64 would have taken hours.
+- **`bind -b`, not `-a`**, for `/$objtype/gnu/bin`: after /bin, ocamlopt's `ar` is
+  9front's, whose archives have no ELF symbol index and names cut to 16 characters. GNU
+  ld crashed on them (arm64, riscv64: menhir's link, a null symbol name in
+  `_bfd_elf_archive_symbol_lookup`, the cross ld on Linux too; amd64 linked). The tests
+  bind before now, as the README of the install tree always said.
+- **386**: no port (the user's decision, 2026-12-23). Tried: bytecode only, OCaml 5 has
+  no native code for 32 bits; the compiler and dune ran, opam did not (a constant that
+  does not fit 31 bits).

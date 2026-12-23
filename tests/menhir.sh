@@ -7,11 +7,10 @@
 # (env (binaries ...)) binding in driver/stage2/dune), and executable/stage2/main.exe —
 # the menhir CLI — links against unix. The guest runs it with --version (settings.ml
 # parses at module init, prints the version and exits 0), and the binary is extracted
-# from the guest's disk (debugfs) to build/menhir, which opam's build needs on PATH
-# (opam-file-format's (menhir ...) stanza has no fallback).
+# from the guest's disk (debugfs) to build/menhir$L.
 # Prints "build ok", menhir's exit status and its version line; exits 1 unless the
 # build and the run pass and the binary extracts.
-# Log: logs/ocaml-menhir$L.log. The disk image: logs/menhir$L.img (kept).
+# Log: logs/ocaml-menhir$L.log. The disk image, logs/menhir$L.img, stays only after a failure.
 # env: MEM (guest MB, 2048), DISKMB (extra MB, 4096), CMDWAIT (s per guest line, 1800),
 #      GUEST_TIMEOUT, GCC9OUT (native gcc, default GCC_DIR/out), OCAMLINST (install tree)
 set -e
@@ -52,10 +51,10 @@ args=(-D "/$A/ocaml=$INST"
 # tests, printing "menhir-exit 0" or "FAIL".
 # The guest's rc exports no PATH (rcmain sets only the lowercase path, for rc's own command
 # lookup), but dune finds ocamlc and the other tools through PATH: set it to /bin, where the
-# bind -a above puts the ocaml and gcc tools.
+# bind -b above puts the ocaml and gcc tools.
 cmds=(
-	"bind -a /$A/gnu/bin /bin"
-	"bind -a /$A/ocaml/bin /bin"
+	"bind -b /$A/gnu/bin /bin"
+	"bind -b /$A/ocaml/bin /bin"
 	"HOME=/tmp"
 	"PATH=/bin"
 	"cd $SRC"
@@ -82,5 +81,6 @@ grep -q '^menhir: menhir, version 20260209' "$TOP/logs/ocaml-menhir$L.log" ||
 rm -f "$TOP/build/menhir$L"
 debugfs -R "dump /work/menhir.bin $TOP/build/menhir$L" "$IMG" 2>/dev/null ||
 	{ echo "$0: debugfs could not dump /work/menhir.bin from $IMG" >&2; exit 1; }
+rm -f "$IMG"
 file "$TOP/build/menhir$L"
 echo "$A: menhir ok"

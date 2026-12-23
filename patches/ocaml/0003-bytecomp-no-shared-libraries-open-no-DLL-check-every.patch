@@ -1,7 +1,7 @@
 From daea89ad4bd46cd460ad07f8f24a872177cd3882 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 23 Dec 2026 08:50:38 +0100
-Subject: [PATCH 3/3] bytecomp: no shared libraries: open no DLL, check every
+Subject: [PATCH 3/4] bytecomp: no shared libraries: open no DLL, check every
  primitive
 
 Without shared libraries there is no DLL to open and none to record in

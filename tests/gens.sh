@@ -42,7 +42,7 @@ args=(-x "/tests/gens.mll=$TOP/tests/gen/gens.mll"
 	-D "/$A/lib.gcc=$TREE/$A/lib.gcc" -D "/$A/include=$TREE/$A/include"
 	-D "/sys/include=$TREE/sys/include")
 cmds=(
-	"bind -a /$A/gnu/bin /bin"
+	"bind -b /$A/gnu/bin /bin"
 	"cp /tests/gens.mll /tests/arith.mly /tests/exprs.ml /tests/main.ml /tests/arithmain.ml /tmp; cd /tmp"
 	"cd /tmp; /$A/ocaml/bin/ocamllex gens.mll >[2=1]; if(test -f /tmp/gens.ml) echo lex ok; if not echo lex FAIL"
 	"cd /tmp; /$A/ocaml/bin/ocamlyacc arith.mly >[2=1]; if(test -f /tmp/arith.ml && test -f /tmp/arith.mli) echo yacc ok; if not echo yacc FAIL"
