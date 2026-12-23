@@ -1,7 +1,7 @@
 From 9d347a1e3133fa9b9045beef20b0884f69dbe61e Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 22 Dec 2026 05:05:15 +0100
-Subject: [PATCH 07/10] stdune: a Plan9 platform, detected via __plan9__
+Subject: [PATCH 07/11] stdune: a Plan9 platform, detected via __plan9__
 
 dune matches on Platform.OS.value in a few places exhaustively, so a new
 constructor needs arms there too. The threaded console (dune_tui), the

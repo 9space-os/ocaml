@@ -1,7 +1,7 @@
 From efbb44fd595ecd4eb99bfc16e58ee04d531a3a1b Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 23 Dec 2026 00:33:54 +0100
-Subject: [PATCH 10/10] stdune: make symlinks by copying on plan9
+Subject: [PATCH 10/11] stdune: make symlinks by copying on plan9
 
 9front has no symbolic links: ape's symlink() returns EPERM. Like on
 Windows, portable_symlink copies instead, and the sandbox mode list

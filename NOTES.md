@@ -187,9 +187,9 @@ tells an unavailable signal from a real system error.
 dune 3.25.0 (MIT), OCaml's build system. `fetch.sh` fetches it as `dune/`
 (sources.txt, sha256.txt); its version is dune-project's `(version 3.25.0)` —
 it has no VERSION file — the same way in fetch.sh and patches.sh. The port is
-the branch `plan9` of its source repository, exported as the eight patches in
+the branch `plan9` of its source repository, exported as the patches in
 `patches/dune/`; fetch.sh applies them with `git am` (round-trip verified:
-applying all eight to a fresh 3.25.0 checkout gives the same tree).
+applying them all to a fresh 3.25.0 checkout gives the same tree).
 
 ### The port
 
@@ -295,3 +295,22 @@ installed ocamlopt compiles and links the chain with exprs.ml, main.ml and
 arithmain.ml (the baked standard-library path, no -nostdlib, no -I) and runs it
 — main prints one "word" line per word of "abc de", arithmain parses "1 + 2"
 and prints "1+2". All five stages and both output lines must be there.
+
+## Part 6 (2026-12-23): the review's fixes
+
+- **REPL, a library's C stubs**: `Dll.open_dll` does nothing without shared
+  libraries, so a script can say `unix.cma`, whose stubs `build.sh native` links into
+  the REPL. But `Symtable.of_prim` checks no primitive when Config.host and
+  Config.target differ, and in the native tools, compiled by the cross compiler, they do
+  (host is the build machine): `#load "str.cma"` was taken, and the first call of a
+  stub jumped to 0. Without shared libraries the check is made always: the REPL and
+  ocamlc name the missing primitive. str.cma is linked into the REPL too;
+  threads.cma is refused.
+- **dune, `(system ...)`**: patch 0009 ran them with rc, which fails on POSIX syntax
+  (`echo let x = 42`: token '='). Now APE's sh, `/bin/ape/sh` (not in PATH).
+- **fchdir** (tree, APE): changed to `/fd/n`, which is no directory: always ENOTDIR.
+  Now to the descriptor's name (fd2path, `ap/gnu/at.c`); apegnutest checks it.
+- `unix.cma` and `str.cma` are "Force custom": `ocamlc unix.cma x.ml` makes an
+  executable with its own runtime; it is run itself, not by ocamlrun.
+- After a change in `dune/`, `build.sh dune` and `install.sh` again: the install tree
+  had a dune without patch 0010.

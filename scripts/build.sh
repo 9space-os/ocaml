@@ -141,10 +141,15 @@ native() {
 	# the runtime and the standard library's path is baked by -set-runtime-default),
 	# the compilerlibs .cma and topstart.cmo (exit (Topmain.main ())), -linkall (the
 	# REPL loads modules on demand) and -I toplevel/byte for the toplevel interfaces.
+	# unix.cma and str.cma are linked in for their C stubs: without dynamic loading
+	# the REPL has only the primitives of its own runtime, so "ocaml unix.cma script"
+	# and #load "str.cma" work, while a library with other stubs (threads.cma) is
+	# refused with the missing primitive's name (bytecomp/symtable.ml).
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlc.opt" \
 		-custom "${inc[@]}" "${stdlib[@]}" -I toplevel/byte -linkall \
 		-o "$b/native/bin/ocaml" \
 		compilerlibs/ocamlcommon.cma compilerlibs/ocamlbytecomp.cma compilerlibs/ocamltoplevel.cma \
+		otherlibs/unix/unix.cma otherlibs/str/str.cma \
 		toplevel/topstart.cmo) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }

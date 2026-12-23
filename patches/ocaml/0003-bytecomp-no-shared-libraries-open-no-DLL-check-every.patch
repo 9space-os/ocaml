@@ -1,0 +1,130 @@
+From daea89ad4bd46cd460ad07f8f24a872177cd3882 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 08:50:38 +0100
+Subject: [PATCH 3/3] bytecomp: no shared libraries: open no DLL, check every
+ primitive
+
+Without shared libraries there is no DLL to open and none to record in
+an executable. The primitives are checked always then, for a compiler
+whose Config.host is not its target too (the native tools, compiled by
+the cross compiler): a library whose C stubs the toplevel does not have
+is refused by the primitive's name, where its first call jumped to 0.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ bytecomp/bytelink.ml |  5 ++--
+ bytecomp/dll.ml      | 63 ++++++++++++++++++++++++--------------------
+ bytecomp/symtable.ml |  8 ++++--
+ 3 files changed, 43 insertions(+), 33 deletions(-)
+
+diff --git a/bytecomp/bytelink.ml b/bytecomp/bytelink.ml
+index 88b2eae..de29b22 100644
+--- a/bytecomp/bytelink.ml
++++ b/bytecomp/bytelink.ml
+@@ -592,8 +592,9 @@ let link_bytecode ?final_name tolink exec_name standalone =
+            output_string outchan (concat_null_terminated !Clflags.dllpaths);
+            Bytesections.record toc_writer DLPT
+          end;
+-         (* The names of the DLLs *)
+-         if sharedobjs <> [] then begin
++         (* The names of the DLLs. Without shared libraries the runtime could not
++            open them: Symtable has checked that the primitives are its own. *)
++         if sharedobjs <> [] && Config.supports_shared_libraries then begin
+            let output_sharedobj (~suffixed, name) =
+              output_char outchan (if suffixed then '-' else ':');
+              output_string outchan name;
+diff --git a/bytecomp/dll.ml b/bytecomp/dll.ml
+index 3443c34..ff55120 100644
+--- a/bytecomp/dll.ml
++++ b/bytecomp/dll.ml
+@@ -67,37 +67,42 @@ let extract_dll_name (~suffixed, file) =
+         file
+ 
+ (* Open a list of DLLs, adding them to opened_dlls.
+-   Raise [Failure msg] in case of error. *)
++   Raise [Failure msg] in case of error. Without shared libraries there is
++   nothing to open: the primitives are the runtime's own (a -custom one has a
++   library's C stubs), and Symtable refuses the others by name. *)
+ 
+ let open_dll mode name =
+-  let name = name ^ Config.ext_dll in
+-  let fullname =
+-    try
+-      let fullname = Misc.find_in_path !search_path name in
+-      if Filename.is_implicit fullname then
+-        Filename.concat Filename.current_dir_name fullname
+-      else fullname
+-    with Not_found -> name in
+-  match List.assoc_opt fullname !opened_dlls, mode with
+-  | Some (Execution _), (For_execution | For_checking) -> ()
+-  | Some (Checking _), For_checking -> ()
+-  | None, For_checking ->
+-      begin match Binutils.read fullname with
+-      | Ok t -> opened_dlls := (fullname, Checking t) :: !opened_dlls
+-      | Error err ->
+-          failwith (fullname ^ ": " ^ Binutils.error_to_string err)
+-      end
+-  | (None | Some (Checking _) as current), For_execution ->
+-      begin match dll_open fullname with
+-      | dll ->
+-          let opened = match current with
+-            | None -> List.remove_assoc fullname !opened_dlls
+-            | Some _ -> !opened_dlls
+-          in
+-          opened_dlls := (fullname, Execution dll) :: opened
+-      | exception Failure msg ->
+-          failwith (fullname ^ ": " ^ msg)
+-      end
++  if not Config.supports_shared_libraries then ()
++  else begin
++    let name = name ^ Config.ext_dll in
++    let fullname =
++      try
++        let fullname = Misc.find_in_path !search_path name in
++        if Filename.is_implicit fullname then
++          Filename.concat Filename.current_dir_name fullname
++        else fullname
++      with Not_found -> name in
++    match List.assoc_opt fullname !opened_dlls, mode with
++    | Some (Execution _), (For_execution | For_checking) -> ()
++    | Some (Checking _), For_checking -> ()
++    | None, For_checking ->
++        begin match Binutils.read fullname with
++        | Ok t -> opened_dlls := (fullname, Checking t) :: !opened_dlls
++        | Error err ->
++            failwith (fullname ^ ": " ^ Binutils.error_to_string err)
++        end
++    | (None | Some (Checking _) as current), For_execution ->
++        begin match dll_open fullname with
++        | dll ->
++            let opened = match current with
++              | None -> List.remove_assoc fullname !opened_dlls
++              | Some _ -> !opened_dlls
++            in
++            opened_dlls := (fullname, Execution dll) :: opened
++        | exception Failure msg ->
++            failwith (fullname ^ ": " ^ msg)
++        end
++  end
+ 
+ let open_dlls mode names =
+   List.iter (open_dll mode) names
+diff --git a/bytecomp/symtable.ml b/bytecomp/symtable.ml
+index 0c3a748..ff0612c 100644
+--- a/bytecomp/symtable.ml
++++ b/bytecomp/symtable.ml
+@@ -141,8 +141,12 @@ let of_prim name =
+   try
+     PrimMap.find !c_prim_table name
+   with Not_found ->
+-    if !Clflags.custom_runtime || Config.host <> Config.target
+-       || !Clflags.no_check_prims
++    (* Without shared libraries a primitive the runtime does not have can come
++       from nowhere: an error here, for a cross compiler too (and for one
++       compiled by it, whose Config.host is the build machine), not a program
++       or a toplevel that fails when it calls the primitive. *)
++    if !Clflags.custom_runtime || !Clflags.no_check_prims
++       || (Config.host <> Config.target && Config.supports_shared_libraries)
+     then
+       PrimMap.enter c_prim_table name
+     else begin

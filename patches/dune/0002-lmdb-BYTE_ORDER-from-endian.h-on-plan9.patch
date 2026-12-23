@@ -1,7 +1,7 @@
 From cb589f9b3c3deca367f8fccd60ae46e94d9786e1 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 23:47:07 +0100
-Subject: [PATCH 02/10] lmdb: BYTE_ORDER from endian.h on plan9
+Subject: [PATCH 02/11] lmdb: BYTE_ORDER from endian.h on plan9
 
 APE has no netinet/in.h; ape/endian.h defines BYTE_ORDER LITTLE_ENDIAN.
 ---

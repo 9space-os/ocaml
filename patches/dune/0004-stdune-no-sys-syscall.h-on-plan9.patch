@@ -1,7 +1,7 @@
 From 183de2b515172ad34b3beb1a3c280ea0994a87d7 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 23:47:07 +0100
-Subject: [PATCH 04/10] stdune: no sys/syscall.h on plan9
+Subject: [PATCH 04/11] stdune: no sys/syscall.h on plan9
 
 Nothing below the include uses it there: landlock is __linux__-only and
 the __pthread_* syscalls are __APPLE__-only.

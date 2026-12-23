@@ -1,7 +1,7 @@
 From e20fdc86aa6ccbc93f89e76591787a9d9626fcc3 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 23:47:07 +0100
-Subject: [PATCH 05/10] stdune: readdir's file kind from d_stat on plan9
+Subject: [PATCH 05/11] stdune: readdir's file kind from d_stat on plan9
 
 plan9's dirent has no d_type and no DT_* constants; ape's readdir fills
 d_stat (opendir.c's _dirtostat), so the kind comes from its mode.

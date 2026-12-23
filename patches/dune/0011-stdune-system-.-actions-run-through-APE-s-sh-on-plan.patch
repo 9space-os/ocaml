@@ -1,0 +1,44 @@
+From 5e5446238be05885b2175f768c9ad3d12bfa5083 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 08:50:38 +0100
+Subject: [PATCH 11/11] stdune: (system ...) actions run through APE's sh on
+ plan9
+
+They are written for a POSIX shell; rc fails on "echo let x = 42"
+(token '='). 9front has one, /bin/ape/sh, which is not in PATH.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ otherlibs/stdune/src/env_path.ml | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/otherlibs/stdune/src/env_path.ml b/otherlibs/stdune/src/env_path.ml
+index 2aaeb5f..e214813 100644
+--- a/otherlibs/stdune/src/env_path.ml
++++ b/otherlibs/stdune/src/env_path.ml
+@@ -30,14 +30,18 @@ let extend_env_concat_path a b =
+ ;;
+ 
+ let system_shell_exn =
+-  let cmd, arg, os =
+-    if Sys.win32
+-    then "cmd", "/c", " on Windows"
+-    else if Platform.OS.value = Platform.OS.Plan9
+-    then "rc", "-c", ""
+-    else "sh", "-c", ""
++  let cmd, arg, os = if Sys.win32 then "cmd", "/c", " on Windows" else "sh", "-c", "" in
++  let bin =
++    lazy
++      (let path =
++         (* 9front's POSIX shell is APE's, which is not in PATH; (system ...)
++            actions are written for sh, not for rc *)
++         if Platform.OS.value = Platform.OS.Plan9
++         then [ Path.of_string "/bin/ape" ]
++         else path Env.initial
++       in
++       Bin.which ~path cmd)
+   in
+-  let bin = lazy (Bin.which ~path:(path Env.initial) cmd) in
+   fun ~needed_to ->
+     match Lazy.force bin with
+     | Some path -> path, arg
