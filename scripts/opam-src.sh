@@ -48,8 +48,10 @@ md5_of() { grep -h "^MD5_$1 = " "$SE/Makefile.sources" "$SE/Makefile.dune" | hea
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-# the committed opam source (branch plan9, the faccessat patch), no build output
-git -C "$OPAM" archive HEAD | tar xf - -C "$DEST"
+# the opam source (branch plan9) with its uncommitted changes, as build.sh takes
+# ocaml/ and dune/; no build output
+rev=$(git -C "$OPAM" stash create)
+git -C "$OPAM" archive "${rev:-HEAD}" | tar xf - -C "$DEST"
 mkdir -p "$DEST/src_ext"
 
 for lib in $SRC_EXTS; do

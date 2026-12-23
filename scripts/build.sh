@@ -20,8 +20,17 @@
 #          toplevel and compiles all of dune with the cross compiler through a
 #          wrapper dir on PATH ($T-gcc for its C stubs and asm); the .exe the
 #          bootstrap names its output with is dropped (plan9 executables have none)
+#   opam:   opam itself for $objtype, built in the guest (out/../tests run there):
+#          the source is prepared on the host (scripts/opam-src.sh, the 23 vendored
+#          libraries from the release's archives, no network), the guest binds the
+#          build's own tools (build/$objtype/native, dune, the standard library at
+#          the baked path, toolchain/gcc's native gcc, the tree's plan9.ld and ape)
+#          and dune builds src/client/opamMain.exe; menhir is built first (the
+#          opam-file-format parser needs the menhir binary on PATH). The binary
+#          comes back from the guest's disk (debugfs), stripped. Needs the native
+#          gcc installed (toolchain/gcc, out/$objtype/$objtype/gnu).
 # A stage's log is logs/$objtype-STAGE.log (host: logs/host.log).
-# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune...
+# usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune|opam...
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# GCC_DIR, ...
@@ -234,10 +243,108 @@ dune() {
 	echo "build.sh dune: $b/dune/bin/dune"
 }
 
-[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune..." >&2; exit 1; }
+# opam is built in the guest, not on the build machine: opam's own Makefile recipe
+# (configure + clone + dune-local) does not run on plan9, and its C stubs and its
+# menhir parser need the plan9 toolchain. The source is prepared on the host
+# (scripts/opam-src.sh: the 23 vendored libraries from the release's archives, the
+# guest has no bash, tar, patch or md5sum). The guest binds the build's own tools —
+# no installed tree — so this stage needs nothing but the build's outputs and
+# toolchain/gcc's native gcc; scripts/install.sh then installs the binary next to
+# dune. menhir is built first in the same guest run: opam-file-format's parser is a
+# (menhir ...) stanza with no fallback, so the menhir binary must be on PATH.
+opam() {
+	local b=$TOP/build/$A log=$TOP/logs/$A-opam.log
+	export objtype=$A
+	[ -x "$b/native/bin/ocamlopt" ] || { echo "build.sh opam: no $b/native/bin, run build.sh native" >&2; exit 1; }
+	[ -x "$b/dune/bin/dune" ] || { echo "build.sh opam: no $b/dune/bin/dune, run build.sh dune" >&2; exit 1; }
+	[ -d "$b/cross/lib/ocaml" ] || { echo "build.sh opam: no $b/cross/lib/ocaml, run build.sh cross" >&2; exit 1; }
+	[ -e "$b/cross/bin/ocamlrun" ] || { echo "build.sh opam: no $b/cross/bin/ocamlrun, run build.sh cross" >&2; exit 1; }
+	[ -e "$b/cross/bin/ocamlyacc" ] || { echo "build.sh opam: no $b/cross/bin/ocamlyacc, run build.sh cross" >&2; exit 1; }
+	[ -d "$TOP/opam" ] || { echo "build.sh opam: no opam/, run fetch.sh" >&2; exit 1; }
+	local GCC9OUT=${GCC9OUT:-$GCC_DIR/out/$A/$A/gnu}
+	[ -d "$GCC9OUT/bin" ] || { echo "build.sh opam: no $GCC9OUT/bin (toolchain/gcc's native gcc)" >&2; exit 1; }
+	# the source, prepared on the host
+	"$TOP/scripts/opam-src.sh" "$b/opam-src" > "$log" 2>&1 ||
+		{ echo "build.sh opam: opam-src.sh failed, $log" >&2; exit 1; }
+	# The guest binds the build's tools and the standard library at the baked path
+	# /$objtype/ocaml/lib/ocaml (build.sh native's -set-runtime-default), toolchain/gcc's
+	# native gcc, and the tree's linker bits (plan9.ld, ape, headers). guest.sh -D puts
+	# each dir on an ext4 disk and creates the bind point in the root; dune writes _build
+	# into the project root, so the builds run from the disk path itself (a plain dir on
+	# ext4srv, creation allowed), not a bind point. /tmp on the same disk holds menhir
+	# and the binary. opam-src is the 8th -D: /n/disk/d8.
+	# ocamlyacc and ocamlrun (the cross stage's) are -x'd into /$objtype/bin, not /bin:
+	# the namespace binds /$cputype/bin to /bin (bind /$cputype/bin /bin), which hides the
+	# root's own /bin, so a file placed at /bin is never seen. /$objtype/bin is what /bin
+	# is; menhir's front and opam's parsers call ocamlyacc, and bytecode runs via ocamlrun.
+	local SRC=/n/disk/d8
+	local args=(-D "/native=$b/native"
+		-D "/dune=$b/dune"
+		-D "/$A/ocaml/lib/ocaml=$b/cross/lib/ocaml"
+		-D "/$A/gnu=$GCC9OUT"
+		-x "/$A/plan9.ld=$TREE/$A/plan9.ld"
+		-D "/$A/lib.gcc=$TREE/$A/lib.gcc" -D "/$A/include=$TREE/$A/include"
+		-D "/sys/include=$TREE/sys/include"
+		-x "/$A/bin/ocamlrun=$b/cross/bin/ocamlrun"
+		-x "/$A/bin/ocamlyacc=$b/cross/bin/ocamlyacc"
+		-D "/opam=$b/opam-src")
+	# 9front's rc: "=" is not a word character, so a word mid-command may not contain an
+	# unquoted "=" (the dune flags are quoted). $status is the process's exit message,
+	# empty on a normal exit. The guest's rc exports no PATH; dune finds the tools through
+	# it: /bin for the OCaml and gcc tools, and /tmp for menhir (built below) during
+	# opam's build. The menhir build needs no menhir on PATH (it self-bootstraps).
+	# menhir sits under opam's source root (src_ext/menhir): dune's root walk-up
+	# (workspace_root.ml's find) would find opam's dune-project one level up and, at
+	# equal priority, let it replace menhir's — the root would become opam's and the
+	# whole tree scanned. --root makes menhir its own root explicitly (kind Explicit,
+	# no walk-up), as tests/menhir.sh does by giving menhir its own disk; cwd is the
+	# menhir dir, so the target resolves there and _build lands in it too.
+	# plan 9's ar sits in /bin (the /$objtype/bin base); the binutils ar that bind -a
+	# appends is shadowed by it, and ocamlmklib runs "ar rcs" (ocamlmklib.ml), which
+	# plan 9's ar rejects (no s flag). Bind GNU ar over /bin/ar so bare ar is the GNU
+	# one; a GNU-ar-format archive links fine in the guest (menhir already does).
+	local cmds=(
+		"bind -a /$A/gnu/bin /bin"
+		"bind /$A/gnu/bin/ar /bin/ar"
+		"bind -a /native/bin /bin"
+		"bind -a /dune/bin /bin"
+		"HOME=/tmp"
+		"PATH=/bin"
+		"cd $SRC/src_ext/menhir"
+		"dune build --root $SRC/src_ext/menhir '--profile=release' executable/stage2/main.exe >[2=1]"
+		"if(test -f $SRC/src_ext/menhir/_build/default/executable/stage2/main.exe) echo menhir ok; if not echo menhir FAIL"
+		"cp $SRC/src_ext/menhir/_build/default/executable/stage2/main.exe /tmp/menhir"
+		"chmod +x /tmp/menhir"
+		"PATH=/bin:/tmp"
+		"cd $SRC"
+		"dune build '--profile=release' src/client/opamMain.exe >[2=1]"
+		"if(test -f $SRC/_build/default/src/client/opamMain.exe) echo opam ok; if not echo opam FAIL"
+		"cp $SRC/_build/default/src/client/opamMain.exe /tmp/opam.bin"
+	)
+	local img=$TOP/logs/$A-opam.img
+	rm -f "$img"
+	MEM=${MEM:-2048} DISKMB=${DISKMB:-8192} CMDWAIT=${CMDWAIT:-3600} GUEST_TIMEOUT=${GUEST_TIMEOUT:-7200} \
+		KEEPDISK=$img "$RUST_DIR/tests/guest.sh" "${args[@]}" -- "${cmds[@]}" \
+		>> "$log" 2>&1
+	grep -E '^(menhir|opam) (ok|FAIL)' "$log" || true
+	grep -q '^menhir ok' "$log" ||
+		{ echo "build.sh opam: the menhir build did not succeed, $log" >&2; tail -40 "$log" >&2; exit 1; }
+	grep -q '^opam ok' "$log" ||
+		{ echo "build.sh opam: the opam build did not succeed, $log" >&2; tail -40 "$log" >&2; exit 1; }
+	mkdir -p "$b/opam/bin"
+	rm -f "$b/opam/bin/opam"
+	debugfs -R "dump /work/opam.bin $b/opam/bin/opam" "$img" 2>/dev/null ||
+		{ echo "build.sh opam: debugfs could not dump /work/opam.bin from $img" >&2; exit 1; }
+	rm -f "$img"
+	chmod 755 "$b/opam/bin/opam"	# debugfs dump leaves no x bit
+	"$GCC_DIR/build/$A/cross/bin/$T-strip" "$b/opam/bin/opam"
+	echo "build.sh opam: $b/opam/bin/opam"
+}
+
+[ $# -gt 0 ] || { echo "usage: [objtype=amd64|arm64|riscv64] scripts/build.sh host|cross|native|dune|opam..." >&2; exit 1; }
 for s; do
 	case $s in
-	host|cross|native|dune) $s ;;
+	host|cross|native|dune|opam) $s ;;
 	*) echo "build.sh: no stage $s" >&2; exit 1 ;;
 	esac
 done

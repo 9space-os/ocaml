@@ -314,3 +314,26 @@ and prints "1+2". All five stages and both output lines must be there.
   executable with its own runtime; it is run itself, not by ocamlrun.
 - After a change in `dune/`, `build.sh dune` and `install.sh` again: the install tree
   had a dune without patch 0010.
+
+## Part 7 (2026-12-23): opam
+
+opam 2.6.1, built in the guest by `build.sh opam` (menhir first, then
+`src/client/opamMain.exe` with dune; 13 min), with the vendored libraries
+`scripts/opam-src.sh` prepares. debugfs' dump leaves no x bit: build.sh sets it.
+
+- GNU ar over `/bin/ar` in the build: ocamlmklib runs `ar rcs`, which 9front's ar
+  refuses.
+- opam knows Plan 9 as a system (`OpamStd.Sys.Plan9`, os `plan9`): it downloads with
+  hget(1), which belongs to the system as the BSDs' fetch and ftp do, and unpacks with
+  tar(1) started in the target directory (tar has no `-C`; it takes the compression
+  from the file's extension, gzip without one).
+- **fcntl's locks** (tree, APE): F_SETLK, F_SETLKW and F_GETLK said EINVAL, and opam
+  stopped at its first lockf. Now they are granted, as flock's always were: Plan 9 has
+  no advisory locks, so two opams at once are not kept apart.
+
+`tests/opam.sh`: the host serves a repository of one package over HTTP; in the guest
+version, init --bare, repo list, list, an empty switch, install, the installed file.
+
+Limits: HTTP repositories only (local ones need rsync; git, hg and darcs theirs), no
+depexts, no sandbox. Packages whose build runs make or a configure script are not tried,
+nor is a compiler from the repository: its packages build OCaml from its own release.

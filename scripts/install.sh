@@ -11,6 +11,8 @@
 #                              native; ocamlyacc: the cross stage's)
 #   bin/ocamlrun               the bytecode runtime (the cross stage's)
 #   bin/dune                   dune, the build system (build.sh dune)
+#   bin/opam                   opam, the package manager (build.sh opam; installed
+#                              when that stage has run, skipped otherwise)
 #   lib/ocaml/                 the standard library and its runtime archives
 #   README
 # Stripped, except bin/ocaml (the bytecode toplevel, copied unstripped below).
@@ -54,6 +56,13 @@ cp "$B/native/bin/ocaml" "$D/bin/ocaml"
 "$STRIP" -o "$D/bin/ocamlyacc" "$ocamlyacc"
 "$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
 "$STRIP" -o "$D/bin/dune" "$B/dune/bin/dune"
+# opam when the guest build has run (build.sh opam); skipped otherwise, so an
+# install before that stage still succeeds
+opam=
+if [ -x "$B/opam/bin/opam" ]; then
+	"$STRIP" -o "$D/bin/opam" "$B/opam/bin/opam"
+	opam=1
+fi
 cp -r "$B/cross/lib/ocaml" "$D/lib/ocaml"
 version=$(head -1 "$TOP/ocaml/VERSION")
 port=$(cd "$TOP/ocaml" && git log -1 --format='%h %cd' --date=short)
@@ -79,6 +88,16 @@ dune builds OCaml projects by running ocamlopt, ocamlc and the other tools
 ocamlyacc for .mll and .mly files) from PATH; the bind above puts them there.
 It needs no compiler of its own.
 R
+if [ -n "$opam" ]; then
+	{
+		echo ""
+		echo "bin/opam is opam, the OCaml package manager (scripts/build.sh opam, built"
+		echo "in the guest). It runs with the OCaml tools and gcc on PATH (the binds above)"
+		echo "and fetches with hget(1): webfs(4) must run. PATH and HOME must be set:"
+		echo "	PATH=/bin HOME=\$home opam init --bare"
+		echo "Repositories over HTTP only: rsync, git and hg ones need those commands."
+	} >> "$D/README"
+fi
 cd "$OUT"
 tar -C "$OUT" --format=ustar --owner=sys --group=sys -czf "ocaml-plan9-$A.tgz" "$A/ocaml"
 du -sh "$D" "ocaml-plan9-$A.tgz"

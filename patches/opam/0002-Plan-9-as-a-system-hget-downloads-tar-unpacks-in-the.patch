@@ -1,0 +1,154 @@
+From 0b5531f5aba4c21a8881373f2a9825015fe89e31 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 09:54:59 +0100
+Subject: [PATCH 2/2] Plan 9 as a system: hget downloads, tar unpacks in the
+ directory
+
+hget(1) belongs to the system, as the BSDs' fetch and ftp do. tar(1) has
+no -C and takes the compression from the file's extension.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/client/opamInitDefaults.ml         |  6 ++++--
+ src/core/opamStd.ml                    |  2 ++
+ src/core/opamStd.mli                   |  1 +
+ src/core/opamSystem.ml                 | 13 ++++++++++++-
+ src/repository/opamDownload.ml         |  9 ++++++++-
+ src/repository/opamRepositoryConfig.ml |  2 ++
+ 6 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/client/opamInitDefaults.ml b/src/client/opamInitDefaults.ml
+index 87e615e..ad845dd 100644
+--- a/src/client/opamInitDefaults.ml
++++ b/src/client/opamInitDefaults.ml
+@@ -47,6 +47,8 @@ let dragonflybsd_filter = os_filter "dragonfly"
+ let not_bsd_filter =
+   FNot (FOr (FOr (openbsd_filter, netbsd_filter),
+              FOr (freebsd_filter, dragonflybsd_filter)))
++let not_plan9_filter =
++  FOp (FIdent ([], OpamVariable.of_string "os", None), `Neq, FString "plan9")
+ let not_win32_filter =
+   FOp (FIdent ([], OpamVariable.of_string "os", None), `Neq, FString "win32")
+ let sandbox_filter = FOr (linux_filter, macos_filter)
+@@ -88,9 +90,9 @@ let req_dl_tools () =
+   (* Keep synchronised with [OpamRepositoryConfig.default] *)
+   let default =
+     [
+-      (* BSDs have download tools (fetch or ftp) that are part of the
++      (* BSDs and Plan 9 have download tools (fetch, ftp or hget) that are part of the
+          base system so there is no need to check for those tools. *)
+-      ["curl"; "wget"], msg, Some not_bsd_filter;
++      ["curl"; "wget"], msg, Some (FAnd (not_bsd_filter, not_plan9_filter));
+     ]
+   in
+   let open OpamStd.Option.Op in
+diff --git a/src/core/opamStd.ml b/src/core/opamStd.ml
+index bd62636..25855d2 100644
+--- a/src/core/opamStd.ml
++++ b/src/core/opamStd.ml
+@@ -949,6 +949,7 @@ module OpamSys = struct
+     | OpenBSD
+     | NetBSD
+     | DragonFly
++    | Plan9
+     | Cygwin
+     | Win32
+     | Unix
+@@ -965,6 +966,7 @@ module OpamSys = struct
+           | "OpenBSD"   -> OpenBSD
+           | "NetBSD"    -> NetBSD
+           | "DragonFly" -> DragonFly
++          | "Plan9"     -> Plan9
+           | _           -> Unix
+         end
+       | "Win32"  -> Win32
+diff --git a/src/core/opamStd.mli b/src/core/opamStd.mli
+index d99967c..a57687a 100644
+--- a/src/core/opamStd.mli
++++ b/src/core/opamStd.mli
+@@ -498,6 +498,7 @@ module Sys : sig
+           | OpenBSD
+           | NetBSD
+           | DragonFly
++          | Plan9
+           | Cygwin
+           | Win32
+           | Unix
+diff --git a/src/core/opamSystem.ml b/src/core/opamSystem.ml
+index 6c3bb8b..b39b142 100644
+--- a/src/core/opamSystem.ml
++++ b/src/core/opamSystem.ml
+@@ -947,7 +947,18 @@ module Tar = struct
+         let f = Lazy.force cygpath_tar in
+         let tar_cmd = Lazy.force tar_cmd in
+         let command c dir =
+-          make_command tar_cmd [ Printf.sprintf "xf%c" c ; f file; "-C" ; f dir ]
++          match OpamStd.Sys.os () with
++          | OpamStd.Sys.Plan9 ->
++            (* tar(1) has no -C, and takes the compression from the file's
++               extension (gzip without one) *)
++            let file =
++              if Filename.is_relative file
++              then Filename.concat (Sys.getcwd ()) file else file
++            in
++            make_command ~dir tar_cmd [ "xzf"; file ]
++          | _ ->
++            make_command tar_cmd
++              [ Printf.sprintf "xf%c" c ; f file; "-C" ; f dir ]
+         in
+         command (extract_option typ))
+ end
+diff --git a/src/repository/opamDownload.ml b/src/repository/opamDownload.ml
+index ce5a103..8c4b886 100644
+--- a/src/repository/opamDownload.ml
++++ b/src/repository/opamDownload.ml
+@@ -72,6 +72,12 @@ let ftp_args = [
+   CIdent "url", None;
+ ]
+ 
++(* 9front's hget(1): the user agent is webfs(4)'s; retries are not its own *)
++let hget_args = [
++  CString "-o", None; CIdent "out", None;
++  CIdent "url", None;
++]
++
+ let download_args ~url ~out ~retry ?(with_curl_mitigation=false)
+                   ?checksum ~compress () =
+   let cmd, _ = Lazy.force OpamRepositoryConfig.(!r.download_tool) in
+@@ -80,6 +86,7 @@ let download_args ~url ~out ~retry ?(with_curl_mitigation=false)
+     | [(CIdent "wget"), _] -> cmd @ wget_args
+     | [(CIdent "fetch"), _] -> cmd @ fetch_args
+     | [(CIdent "ftp"), _] -> cmd @ ftp_args
++    | [(CIdent "hget"), _] -> cmd @ hget_args
+       (* Assume curl if the command is a single arg *)
+     | [_] -> cmd @ curl_args ~with_mitigation:with_curl_mitigation
+     | _ -> cmd
+@@ -87,7 +94,7 @@ let download_args ~url ~out ~retry ?(with_curl_mitigation=false)
+   OpamFilter.single_command (fun v ->
+       if not (OpamVariable.Full.is_global v) then None else
+       match OpamVariable.to_string (OpamVariable.Full.variable v) with
+-      | ("curl" | "wget" | "fetch" | "ftp") as dl_tool-> Some (S dl_tool)
++      | ("curl" | "wget" | "fetch" | "ftp" | "hget") as dl_tool-> Some (S dl_tool)
+       | "url" -> Some (S (OpamUrl.to_string url))
+       | "out" -> Some (S out)
+       | "retry" -> Some (S (string_of_int retry))
+diff --git a/src/repository/opamRepositoryConfig.ml b/src/repository/opamRepositoryConfig.ml
+index 2213b16..081eb06 100644
+--- a/src/repository/opamRepositoryConfig.ml
++++ b/src/repository/opamRepositoryConfig.ml
+@@ -62,6 +62,7 @@ let default = {
+         match os with
+         | FreeBSD | DragonFly -> [curl; "fetch", `Default]
+         | OpenBSD | NetBSD -> [curl; "ftp", `Default]
++        | Plan9 -> [curl; "hget", `Default]
+         | Linux | Darwin | Cygwin | Win32
+         | Unix | Other _ -> [curl; "wget", `Default]
+       in
+@@ -77,6 +78,7 @@ let default = {
+         (match os with
+          | FreeBSD -> "fetch"
+          | OpenBSD -> "ftp"
++         | Plan9 -> "hget"
+          | _ -> "either \"curl\" or \"wget\"")
+   );
+   validation_hook = None;
