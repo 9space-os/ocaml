@@ -222,10 +222,14 @@ applying all eight to a fresh 3.25.0 checkout gives the same tree).
 ### The build
 
 - `build.sh native` links the tools dune requires next to ocamlc: ocaml (the
-  native REPL — the toplevel libraries, `-linkall`, topstart), ocamldep,
-  ocamlmklib, ocamlobjinfo. The cross stage compiles ocamldep's and objinfo's
-  modules; ocamlmklib's and topstart's are compiled here, all linked by the
-  cross ocamlopt like ocamlopt and ocamlc.
+  bytecode REPL — the compilerlibs .cma and topstart.cmo, `-linkall`, linked by
+  the cross ocamlc with `-custom`; the native REPL ocamlnat cannot evaluate on
+  plan9, it links a camlTOP*.so through Config.mkdll, which configure sets to
+  "shared-libs-not-available" with no dynlink), ocamldep, ocamlmklib,
+  ocamlobjinfo. The cross stage compiles ocamldep's and objinfo's modules and
+  the toplevel's topstart.cmo; ocamlmklib's is compiled here; ocamldep,
+  ocamlmklib and ocamlobjinfo are linked by the cross ocamlopt like ocamlopt
+  and ocamlc.
 - `build.sh dune` runs dune's bootstrap: `boot/bootstrap.ml` interprets
   `boot/duneboot.ml` under the host toplevel, which compiles all of dune with
   the cross compiler. duneboot drives the tools as external programs from

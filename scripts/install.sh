@@ -13,7 +13,8 @@
 #   bin/dune                   dune, the build system (build.sh dune)
 #   lib/ocaml/                 the standard library and its runtime archives
 #   README
-# All stripped. ocamlopt and ocamlc find the standard library as /$objtype/ocaml/lib/ocaml
+# Stripped, except bin/ocaml (the bytecode toplevel, copied unstripped below).
+# ocamlopt and ocamlc find the standard library as /$objtype/ocaml/lib/ocaml
 # (baked in with -set-runtime-default, scripts/build.sh). They link with toolchain/gcc's
 # gcc (/$objtype/gnu), which must be installed too.
 # usage: [objtype=amd64|arm64|riscv64] scripts/install.sh [outdir]   (default out/$objtype)
@@ -44,9 +45,12 @@ ocamlyacc=$B/cross/bin/ocamlyacc
 
 rm -rf "$D"
 mkdir -p "$D/bin" "$D/lib"
-for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex; do
+for t in ocamlopt ocamlc ocamldep ocamlmklib ocamlobjinfo ocamllex; do
 	"$STRIP" -o "$D/bin/$t" "$B/native/bin/$t"
 done
+# bin/ocaml is the bytecode toplevel, not stripped: its bytecode is appended after
+# the ELF (startup_byt.c, APPENDED mode) and strip would drop it (scripts/build.sh).
+cp "$B/native/bin/ocaml" "$D/bin/ocaml"
 "$STRIP" -o "$D/bin/ocamlyacc" "$ocamlyacc"
 "$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
 "$STRIP" -o "$D/bin/dune" "$B/dune/bin/dune"
@@ -71,7 +75,7 @@ They assemble and link with 9space's gcc (github.com/9space-os/gcc) against
 /@objtype@/lib.gcc/ape (libbsd.a, libap.a, APE) and /@objtype@/plan9.ld; bind /@objtype@/gnu/bin.
 
 dune builds OCaml projects by running ocamlopt, ocamlc and the other tools
-(ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo; ocamllex and
+(ocaml, the bytecode REPL; ocamldep, ocamlmklib, ocamlobjinfo; ocamllex and
 ocamlyacc for .mll and .mly files) from PATH; the bind above puts them there.
 It needs no compiler of its own.
 R

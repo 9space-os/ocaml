@@ -9,11 +9,12 @@
 #          toolchain/gcc's cross gcc (GCC_DIR) against the tree's APE
 #   native: the 9space programs of the compiler, in build/$objtype/native:
 #          ocamlopt and ocamlc, the tools dune requires next to ocamlc
-#          (ocaml, the native REPL; ocamldep, ocamlmklib, ocamlobjinfo) and
+#          (ocaml, the bytecode REPL; ocamldep, ocamlmklib, ocamlobjinfo) and
 #          ocamllex, the lexer generator. The target libraries of the cross
-#          stage (their .cmxa/.cmi, uncompressed) linked by the cross ocamlopt;
-#          on 9front they assemble and link with $objtype-gcc (bind -a
-#          /$objtype/gnu/bin /bin, toolchain/gcc's native gcc)
+#          stage (their .cmxa/.cmi, uncompressed) linked by the cross ocamlopt,
+#          the REPL by the cross ocamlc (bytecode); on 9front they assemble and
+#          link with $objtype-gcc (bind -a /$objtype/gnu/bin /bin, toolchain/gcc's
+#          native gcc)
 #   dune:   dune itself for $objtype, from dune/ (branch plan9), in
 #          build/$objtype/dune/bin/dune: boot/bootstrap.ml runs under the host
 #          toplevel and compiles all of dune with the cross compiler through a
@@ -108,12 +109,17 @@ native() {
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	# dune's toolchain check (ocaml_toolchain.ml's make) requires ocaml, ocamldep,
 	# ocamlmklib and ocamlobjinfo next to ocamlc; link them the same way. The cross
-	# stage compiles tools/ocamldep.cmx and tools/objinfo.cmx but not ocamlmklib or
-	# the toplevel, so compile their main modules (tools/ocamlmklib.ml,
-	# toplevel/topstart.ml) first. The toplevel is the native REPL (ocamlnat):
-	# the toplevel libraries, -linkall, topstart (exit (Topmain.main ())) as main.
+	# stage compiles tools/ocamldep.cmx and tools/objinfo.cmx but not ocamlmklib,
+	# so compile its main module (tools/ocamlmklib.ml) first. The toplevel is the
+	# bytecode REPL (upstream OCaml's default ocaml): the native REPL (ocamlnat)
+	# evaluates each phrase by linking a camlTOP*.so through Config.mkdll, which
+	# configure sets to "shared-libs-not-available" on plan9 (no dynlink by design,
+	# NOTES.md), so it can never evaluate; the bytecode REPL interprets phrases
+	# directly and needs no dynlink. Its inputs — the compilerlibs .cma and
+	# toplevel/topstart.cmo — are cross-stage artifacts (OCAMLC/LINKC in the cross
+	# log), so nothing of the toplevel is recompiled here.
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
-		"${inc[@]}" -c tools/ocamlmklib.ml toplevel/topstart.ml) \
+		"${inc[@]}" -c tools/ocamlmklib.ml) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
@@ -131,10 +137,15 @@ native() {
 		compilerlibs/ocamlcommon.cmxa tools/ocamlmklib.cmx) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
-	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlopt.opt" \
-		"${inc[@]}" "${stdlib[@]}" -linkall -g -o "$b/native/bin/ocaml" \
-		compilerlibs/ocamlcommon.cmxa compilerlibs/ocamloptcomp.cmxa compilerlibs/ocamlbytecomp.cmxa \
-		otherlibs/dynlink/dynlink.cmxa compilerlibs/ocamltoplevel.cmxa toplevel/topstart.cmx) \
+	# The bytecode REPL: the cross ocamlc.opt links it statically (-custom embeds
+	# the runtime and the standard library's path is baked by -set-runtime-default),
+	# the compilerlibs .cma and topstart.cmo (exit (Topmain.main ())), -linkall (the
+	# REPL loads modules on demand) and -I toplevel/byte for the toplevel interfaces.
+	(cd "$b/src" && PATH=$GCC_DIR/build/$A/cross/bin:$PATH "$b/cross/bin/ocamlc.opt" \
+		-custom "${inc[@]}" "${stdlib[@]}" -I toplevel/byte -linkall \
+		-o "$b/native/bin/ocaml" \
+		compilerlibs/ocamlcommon.cma compilerlibs/ocamlbytecomp.cma compilerlibs/ocamltoplevel.cma \
+		toplevel/topstart.cmo) \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: failed, $log" >&2; exit 1; }
 	# ocamllex: lex's own modules, compiled and linked natively against
@@ -160,8 +171,14 @@ native() {
 		lex/compact.cmx lex/common.cmx lex/output.cmx lex/outputbis.cmx lex/main.cmx \
 		>> "$log" 2>&1 ||
 		{ echo "build.sh native: ocamllex failed, $log" >&2; exit 1; })
+	# strip the native tools; not the toplevel ocaml. It is a bytecode -custom
+	# executable: ocamlc appends its bytecode and a trailer after the ELF, and the
+	# runtime reads them back from the executable itself at startup (startup_byt.c,
+	# APPENDED mode). strip rewrites the ELF and drops that appended data, so a
+	# stripped toplevel can no longer find its own bytecode ("unable to open file").
+	# The others are native ELF (the cross ocamlopt links them), safe to strip.
 	local t
-	for t in ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex; do
+	for t in ocamlopt ocamlc ocamldep ocamlmklib ocamlobjinfo ocamllex; do
 		"$strip" "$b/native/bin/$t"
 	done
 	echo "build.sh native: $b/native/bin (ocamlopt ocamlc ocaml ocamldep ocamlmklib ocamlobjinfo ocamllex)"
