@@ -328,8 +328,8 @@ since Part 8.
   tar(1) started in the target directory (tar has no `-C`; it takes the compression
   from the file's extension, gzip without one).
 - **fcntl's locks** (tree, APE): F_SETLK, F_SETLKW and F_GETLK said EINVAL, and opam
-  stopped at its first lockf. Now they are granted, as flock's always were: Plan 9 has
-  no advisory locks, so two opams at once are not kept apart.
+  stopped at its first lockf. Since 2026-12-24 (evening) they are real, the kernel's
+  (the tree's dup(3)): two opams at once keep out of each other's way.
 
 `tests/opam.sh`: the host serves a repository of one package over HTTP; in the guest
 version, init --bare, repo list, list, an empty switch, install, the installed file.
