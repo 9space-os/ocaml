@@ -1,7 +1,7 @@
 From 19d58a7a375107bb7ea68f7dbda4d409062d0939 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 23 Dec 2026 12:55:08 +0100
-Subject: [PATCH 4/4] riscv: no compressed jumps in a switch's jump table
+Subject: [PATCH 4/5] riscv: no compressed jumps in a switch's jump table
 
 The code jumps to table + 4 * index, but with the C extension the
 assembler makes the table's j 2 bytes long: a larger match went to a

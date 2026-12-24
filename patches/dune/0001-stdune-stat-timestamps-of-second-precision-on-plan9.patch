@@ -1,7 +1,7 @@
 From a427d3b1eae7b25d08d6055c79c002c233d1ec80 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 23:47:07 +0100
-Subject: [PATCH 01/11] stdune: stat timestamps of second precision on plan9
+Subject: [PATCH 01/12] stdune: stat timestamps of second precision on plan9
 
 APE's struct stat has only st_atime/st_mtime/st_ctime (seconds); the
 second-precision branch treats them like the Windows/HAIKU ones.

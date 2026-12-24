@@ -1,0 +1,79 @@
+plan9: no mincore, no multicast options
+
+mincore(2) and the IP_MULTICAST_* socket options do not exist on 9space: these functions
+raise Lwt_unix.Not_available there.
+
+--- a/src/unix/unix_c/unix_mcast_modify_membership.c
++++ b/src/unix/unix_c/unix_mcast_modify_membership.c
+@@ -13,8 +13,13 @@
+ #include <caml/unixsupport.h>
+ #include <string.h>
+ 
++#include "lwt_unix.h"
+ #include "unix_mcast_utils.h"
+ 
++#ifndef IP_MULTICAST_TTL
++LWT_NOT_AVAILABLE4(unix_mcast_modify_membership)
++#else
++
+ /* Keep this in sync with the type Lwt_unix.mcast_action */
+ #define VAL_MCAST_ACTION_ADD (Val_int(0))
+ #define VAL_MCAST_ACTION_DROP (Val_int(1))
+@@ -66,3 +71,4 @@
+     return Val_unit;
+ }
+ #endif
++#endif
+--- a/src/unix/unix_c/unix_mcast_set_loop.c
++++ b/src/unix/unix_c/unix_mcast_set_loop.c
+@@ -12,8 +12,13 @@
+ #include <caml/socketaddr.h>
+ #include <caml/unixsupport.h>
+ 
++#include "lwt_unix.h"
+ #include "unix_mcast_utils.h"
+ 
++#ifndef IP_MULTICAST_TTL
++LWT_NOT_AVAILABLE2(unix_mcast_set_loop)
++#else
++
+ CAMLprim value lwt_unix_mcast_set_loop(value fd, value flag)
+ {
+     int t, r, f;
+@@ -36,3 +41,4 @@
+     return Val_unit;
+ }
+ #endif
++#endif
+--- a/src/unix/unix_c/unix_mcast_set_ttl.c
++++ b/src/unix/unix_c/unix_mcast_set_ttl.c
+@@ -12,8 +12,13 @@
+ #include <caml/socketaddr.h>
+ #include <caml/unixsupport.h>
+ 
++#include "lwt_unix.h"
+ #include "unix_mcast_utils.h"
+ 
++#ifndef IP_MULTICAST_TTL
++LWT_NOT_AVAILABLE2(unix_mcast_set_ttl)
++#else
++
+ CAMLprim value lwt_unix_mcast_set_ttl(value fd, value ttl)
+ {
+     int t, r, v;
+@@ -38,3 +43,4 @@
+     return Val_unit;
+ }
+ #endif
++#endif
+--- a/src/unix/unix_c/unix_mincore.c
++++ b/src/unix/unix_c/unix_mincore.c
+@@ -15,7 +15,7 @@
+ 
+ #include "lwt_unix.h"
+ 
+-#ifdef __CYGWIN__
++#if defined(__CYGWIN__) || defined(__plan9__)
+ LWT_NOT_AVAILABLE4(unix_mincore)
+ #elif defined __OpenBSD__
+ #include <sys/syscall.h>

@@ -1,0 +1,23 @@
+plan9: no standalone driver
+
+ppx_deriving's command loads plugins at run time with a native Dynlink, which 9space
+does not have (no shared libraries). dune links the plugins into a project's own driver
+and does not use it.
+
+--- a/src/dune
++++ b/src/dune
+@@ -1,14 +0,0 @@
+-(rule
+- (deps ppx_deriving_main.cppo.ml)
+- (targets ppx_deriving_main.ml)
+- (action (run %{bin:cppo} -V OCAML:%{ocaml_version} %{deps} -o %{targets})))
+-
+-(executable
+- (name ppx_deriving_main)
+- (libraries ppx_deriving_api findlib.dynload compiler-libs.common)
+- (link_flags :standard -linkall)
+- (preprocess (pps ppxlib.metaquot)))
+-
+-(install
+- (section libexec)
+- (files (ppx_deriving_main.exe as ppx_deriving)))

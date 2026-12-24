@@ -1,0 +1,18 @@
+mkdir -p /tmp/demo; cd /tmp/demo
+echo '(lang dune 3.0)' > dune-project
+echo '(executable (name demo) (libraries yojson re csexp base64 lwt.unix) (preprocess (pps ppx_deriving.show)))' > dune
+cat > demo.ml <<'!'
+type t = { name : string; n : int list } [@@deriving show]
+let () =
+  let j = Yojson.Safe.from_string {|{"name": "9space", "n": [1, 2, 3]}|} in
+  let open Yojson.Safe.Util in
+  let v = { name = to_string (member "name" j); n = List.map to_int (to_list (member "n" j)) } in
+  print_endline (show v);
+  let re = Re.compile (Re.rep1 Re.digit) in
+  Printf.printf "re %s\n" (Re.Group.get (Re.exec re "abc 42 x") 0);
+  Printf.printf "csexp %s\n" (Csexp.to_string (Csexp.List [Csexp.Atom "a"; Csexp.Atom "bc"]));
+  Printf.printf "base64 %s\n" (Base64.encode_string "plan 9");
+  Lwt_main.run (Lwt.bind (Lwt_unix.sleep 0.1) (fun () -> Lwt_io.printl "lwt ok"))
+!
+opam exec -- dune build ./demo.exe
+./_build/default/demo.exe

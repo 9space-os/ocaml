@@ -1,0 +1,58 @@
+From bbe661dc7dc9df4ea31f87c4aed6c632355dcf8f Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Thu, 24 Dec 2026 10:06:18 +0100
+Subject: [PATCH 5/5] plan9: the program's file from /proc/pid/text; no
+ symbolic links
+
+ocaml started by its path did not find its bytecode. Unix.has_symlink is false: APE has the function, Plan 9 has no links.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ otherlibs/unix/symlink_unix.c |  5 +++++
+ runtime/unix.c                | 16 ++++++++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/otherlibs/unix/symlink_unix.c b/otherlibs/unix/symlink_unix.c
+index 05b8561..e1a6879 100644
+--- a/otherlibs/unix/symlink_unix.c
++++ b/otherlibs/unix/symlink_unix.c
+@@ -44,7 +44,12 @@ CAMLprim value caml_unix_symlink(value to_dir, value path1, value path2)
+ CAMLprim value caml_unix_has_symlink(value unit)
+ {
+   CAMLparam0();
++#ifdef __plan9__
++  /* APE has the function, but Plan 9 has no symbolic links */
++  CAMLreturn(Val_false);
++#else
+   CAMLreturn(Val_true);
++#endif
+ }
+ 
+ #else
+diff --git a/runtime/unix.c b/runtime/unix.c
+index f197712..b5f7878 100644
+--- a/runtime/unix.c
++++ b/runtime/unix.c
+@@ -400,6 +400,22 @@ char * caml_executable_name(void)
+   caml_stat_free(name);
+   return NULL;
+ 
++#elif defined(__plan9__)
++  /* /proc/<pid>/text opens the file the program was started from; the
++     descriptor's name is that file's (fd2path(2)) */
++  extern int _FD2PATH(int, char *, int); /* APE's libap */
++  char buf[1024];
++  struct stat st;
++  int fd, ret;
++
++  snprintf(buf, sizeof(buf), "/proc/%d/text", (int)getpid());
++  fd = open(buf, O_RDONLY | O_CLOEXEC);
++  if (fd == -1) return NULL;
++  ret = _FD2PATH(fd, buf, sizeof(buf));
++  close(fd);
++  if (ret < 0 || stat(buf, &st) == -1 || ! S_ISREG(st.st_mode)) return NULL;
++  return caml_stat_strdup(buf);
++
+ #else
+   return NULL;
+ 

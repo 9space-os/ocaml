@@ -1,7 +1,7 @@
 From 0b5531f5aba4c21a8881373f2a9825015fe89e31 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 23 Dec 2026 09:54:59 +0100
-Subject: [PATCH 2/2] Plan 9 as a system: hget downloads, tar unpacks in the
+Subject: [PATCH 2/3] Plan 9 as a system: hget downloads, tar unpacks in the
  directory
 
 hget(1) belongs to the system, as the BSDs' fetch and ftp do. tar(1) has

@@ -1,0 +1,57 @@
+From e9c15a470bb9411f42dac779bafb330b3d35f970 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Thu, 24 Dec 2026 10:06:18 +0100
+Subject: [PATCH 12/12] blake3: plan9 takes the Unix assembly, as the bootstrap
+ does
+
+Without a rule for the system the amd64 build had no assembly objects.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/ocaml-blake3-mini/dune | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/ocaml-blake3-mini/dune b/src/ocaml-blake3-mini/dune
+index 4bd438b..89b084b 100644
+--- a/src/ocaml-blake3-mini/dune
++++ b/src/ocaml-blake3-mini/dune
+@@ -39,6 +39,7 @@
+    (= %{architecture} "amd64")
+    (or
+     (= %{system} "linux")
++    (= %{system} "plan9")
+     (= %{system} "macosx")
+     (= %{system} "beos")
+     (= %{system} "freebsd")
+@@ -56,6 +57,7 @@
+    (= %{architecture} "amd64")
+    (or
+     (= %{system} "linux")
++    (= %{system} "plan9")
+     (= %{system} "macosx")
+     (= %{system} "beos")
+     (= %{system} "freebsd")
+@@ -73,6 +75,7 @@
+    (= %{architecture} "amd64")
+    (or
+     (= %{system} "linux")
++    (= %{system} "plan9")
+     (= %{system} "macosx")
+     (= %{system} "beos")
+     (= %{system} "freebsd")
+@@ -90,6 +93,7 @@
+    (= %{architecture} "amd64")
+    (or
+     (= %{system} "linux")
++    (= %{system} "plan9")
+     (= %{system} "macosx")
+     (= %{system} "beos")
+     (= %{system} "freebsd")
+@@ -224,6 +228,7 @@
+       (= %{system} "win64")
+       (= %{system} "mingw64")
+       (= %{system} "linux")
++      (= %{system} "plan9")
+       (= %{system} "macosx")
+       (= %{system} "beos")
+       (= %{system} "freebsd")

@@ -71,9 +71,16 @@ cross() {
 	# (ar, ld in /$objtype/gnu/bin); there is no $T-ar there. Pointing the archiver
 	# at plain ar works on both sides: the build machine's /usr/bin/ar (same binutils,
 	# same archive format as the cross ar) and the guest's /$objtype/gnu/bin/ar.
+	# TARGET_BINDIR, TARGET_LIBDIR: where scripts/install.sh's tree is on 9space; ocamlc
+	# writes the first into bytecode programs (#!/$objtype/ocaml/bin/ocamlrun), ocamlrun
+	# has the second. --disable-suffixing: that name, not ocamlrun-a106.
 	(export PATH=$HOSTINST/bin:$GCC_DIR/build/$A/cross/bin:$PATH AR=ar
+	 export TARGET_BINDIR=/$A/ocaml/bin TARGET_LIBDIR=/$A/ocaml/lib/ocaml
+	 # ocamlopt -pack links with gcc -r: the compiler has the same name on both sides,
+	 # $T-ld is not on 9space
+	 export PARTIALLD="$T-gcc -r -nostdlib"
 	 cd "$b/src" &&
-	 ./configure --prefix="$b/cross" --target=$T --disable-ocamldoc --disable-debugger --without-zstd &&
+	 ./configure --prefix="$b/cross" --target=$T --disable-suffixing --disable-ocamldoc --disable-debugger --without-zstd &&
 	 make crossopt -j"$J" && make installcross) > "$log" 2>&1 ||
 		{ echo "build.sh cross: failed, $log" >&2; exit 1; }
 	echo "build.sh cross: $b/cross ($T)"

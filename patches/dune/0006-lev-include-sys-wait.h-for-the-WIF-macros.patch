@@ -1,7 +1,7 @@
 From c9e35cdd072d18aa4ff88135dac0b6601a029532 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 23:47:07 +0100
-Subject: [PATCH 06/11] lev: include sys/wait.h for the WIF* macros
+Subject: [PATCH 06/12] lev: include sys/wait.h for the WIF* macros
 
 The BSD-only include left them to whatever pulled sys/wait.h in on Linux;
 glibc and APE both have it for all non-Windows.

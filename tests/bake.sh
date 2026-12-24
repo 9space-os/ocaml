@@ -5,8 +5,9 @@
 # WITHOUT -nostdlib or -I: they compile, link (toolchain/gcc's native gcc) and run.
 # This is what the install CD's /$objtype/ocaml does (stage-dist.sh's boot/ocamlproto);
 # native.sh tests the build tree with an explicit -nostdlib -I instead.
-# Prints "compile/run/byte/byterun ok" and the program's output; exits 1 unless all
-# four stages pass and "hello from OCaml" is printed (native and bytecode).
+# Prints "compile/run/byte/byterun/byteself/top/pack/opt ok" (byteself: the bytecode program started
+# by its #! line; top: the toplevel ocaml found by the path and naming its own file;
+# pack: ocamlopt -pack; opt: ocamlc.opt) and the program's output; exits 1 unless all eight stages pass and "hello from OCaml" is printed (native and bytecode).
 # Log: logs/ocaml-bake$L.log.
 # env: MEM (guest MB, 1024), GUEST_TIMEOUT, GCC9OUT (native gcc, default GCC_DIR/out),
 #      OCAMLINST (the install tree, default OCAML_DIR/out/$objtype/$objtype/ocaml)
@@ -41,11 +42,20 @@ cmds=(
 	"/$A/ocaml/bin/ocamlc -o /tmp/hello.byte /tmp/hello.ml >[2=1]; if(test -f /tmp/hello.byte) echo byte ok; if not echo byte FAIL"
 	"/$A/ocaml/bin/ocamlrun /tmp/hello.byte >/tmp/hello.byte.out >[2=1]; if(~ \$status '') echo byterun ok; if not echo byterun FAIL"
 	"sed 's/^/byteout: /' /tmp/hello.byte.out"
+	"/tmp/hello.byte >/tmp/hello.byte.out >[2=1]; if(~ \$status '') echo byteself ok; if not echo byteself FAIL"
+	"sed 's/^/byteout: /' /tmp/hello.byte.out"
+	"bind -b /$A/ocaml/bin /bin"
+	"echo 'print_endline Sys.executable_name' >/tmp/top.ml; /bin/ape/sh -c 'ocaml /tmp/top.ml' >[2=1] | sed 's/^/topout: /'"
+	"if(~ \`{/bin/ape/sh -c 'ocaml /tmp/top.ml' >[2=1]} /*/ocaml) echo top ok; if not echo top FAIL"
+	"echo 'let x = 42' >/tmp/inner.ml; echo 'let () = print_int Outer.Inner.x; print_newline ()' >/tmp/usepack.ml"
+	"ocamlopt -for-pack Outer -c inner.ml >[2=1]; ocamlopt -pack -o outer.cmx inner.cmx >[2=1]; ocamlopt -o usepack outer.cmx usepack.ml >[2=1]"
+	"if(~ \`{/tmp/usepack} 42) echo pack ok; if not echo pack FAIL"
+	"if(~ \`{ocamlc.opt -version} \`{ocamlc -version}) echo opt ok; if not echo opt FAIL"
 )
 MEM=${MEM:-1024} CMDWAIT=${CMDWAIT:-120} GUEST_TIMEOUT=${GUEST_TIMEOUT:-300} \
 	"$RUST_DIR/tests/guest.sh" "${args[@]}" -- "${cmds[@]}" > "$TOP/logs/ocaml-bake$L.log" 2>&1
-grep -E '^(compile|run|byte|byterun) (ok|FAIL)|^(out|byteout): ' "$TOP/logs/ocaml-bake$L.log" || true
-[ "$(grep -cE '^(compile|run|byte|byterun) ok' "$TOP/logs/ocaml-bake$L.log")" = 4 ] ||
+grep -E '^(compile|run|byte|byterun|byteself|top|pack|opt) (ok|FAIL)|^(out|byteout|topout): ' "$TOP/logs/ocaml-bake$L.log" || true
+[ "$(grep -cE '^(compile|run|byte|byterun|byteself|top|pack|opt) ok' "$TOP/logs/ocaml-bake$L.log")" = 8 ] ||
 	{ tail -30 "$TOP/logs/ocaml-bake$L.log"; exit 1; }
 grep -q 'hello from OCaml' "$TOP/logs/ocaml-bake$L.log" ||
 	{ echo "$0: the program did not print its line" >&2; tail -30 "$TOP/logs/ocaml-bake$L.log"; exit 1; }

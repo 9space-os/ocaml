@@ -1,7 +1,7 @@
 From 39735aaa28c3aaea29d620a45b7395b1c9afcba6 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 22 Dec 2026 11:34:55 +0100
-Subject: [PATCH 09/11] stdune: (system ...) actions run through rc -c on plan9
+Subject: [PATCH 09/12] stdune: (system ...) actions run through rc -c on plan9
 
 There is no sh on plan9; the shell is rc, and it takes -c and evaluates the
 command string. (system ...) actions and the diff command hand the whole

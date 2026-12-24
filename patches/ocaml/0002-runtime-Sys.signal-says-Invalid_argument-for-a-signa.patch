@@ -1,7 +1,7 @@
 From 56e49b6b1eb83ea818eec180c32b14ce8de6a4b4 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Mon, 21 Dec 2026 16:01:46 +0100
-Subject: [PATCH 2/4] runtime: Sys.signal says Invalid_argument for a signal
+Subject: [PATCH 2/5] runtime: Sys.signal says Invalid_argument for a signal
  Plan 9 has none
 
 Plan 9 has no equivalent for some signals OCaml names; sigaction then says EINVAL, and the failed install raised a bare system error. Remember errno and raise Invalid_argument "Sys.signal: unavailable signal" on EINVAL, so the caller tells an unavailable signal from a real system error.

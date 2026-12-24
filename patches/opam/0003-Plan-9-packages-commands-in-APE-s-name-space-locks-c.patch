@@ -1,0 +1,231 @@
+From 8e08b1d057c3d7ad080261e5ce10da29d60635d0 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Thu, 24 Dec 2026 10:06:18 +0100
+Subject: [PATCH 3/3] Plan 9: packages' commands in APE's name space; locks
+ closed before removal
+
+ape.rc wraps build, install and remove. A file removed while open keeps its directory from being empty, so a lock of ours is closed first. Output files are opened without O_NONBLOCK, whose reads fail with EAGAIN.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/client/opamInitDefaults.ml | 22 +++++++++++------
+ src/core/opamProcess.ml        | 11 ++++++---
+ src/core/opamSystem.ml         | 45 ++++++++++++++++++++++------------
+ src/state/dune                 |  2 +-
+ src/state/opamScript.mli       |  1 +
+ src/state/shellscripts/ape.rc  | 12 +++++++++
+ 6 files changed, 65 insertions(+), 28 deletions(-)
+ create mode 100644 src/state/shellscripts/ape.rc
+
+diff --git a/src/client/opamInitDefaults.ml b/src/client/opamInitDefaults.ml
+index ad845dd..36635b3 100644
+--- a/src/client/opamInitDefaults.ml
++++ b/src/client/opamInitDefaults.ml
+@@ -47,6 +47,7 @@ let dragonflybsd_filter = os_filter "dragonfly"
+ let not_bsd_filter =
+   FNot (FOr (FOr (openbsd_filter, netbsd_filter),
+              FOr (freebsd_filter, dragonflybsd_filter)))
++let plan9_filter = os_filter "plan9"
+ let not_plan9_filter =
+   FOp (FIdent ([], OpamVariable.of_string "os", None), `Neq, FString "plan9")
+ let not_win32_filter =
+@@ -66,15 +67,19 @@ let sandbox_wrappers =
+     `remove  [cmd "remove", Some sandbox_filter];
+   ]
+ 
++(* Plan 9: packages' commands in APE's name space (POSIX's sh, sed, make, ...). Not a
++   sandbox: also with --disable-sandboxing *)
++let ape_wrappers =
++  let cmd = [ [CString "%{hooks}%/ape.rc", None], Some plan9_filter ] in
++  [ `build cmd; `install cmd; `remove cmd ]
++
+ let wrappers ~sandboxing () =
+-  let w = OpamFile.Wrappers.empty in
+-  if sandboxing then
+-    List.fold_left OpamFile.Wrappers.(fun w -> function
+-        | `build wrap_build -> { w with wrap_build }
+-        | `install wrap_install -> { w with wrap_install }
+-        | `remove wrap_remove -> { w with wrap_remove }
+-      ) OpamFile.Wrappers.empty sandbox_wrappers
+-  else w
++  List.fold_left OpamFile.Wrappers.(fun w -> function
++      | `build c -> { w with wrap_build = w.wrap_build @ c }
++      | `install c -> { w with wrap_install = w.wrap_install @ c }
++      | `remove c -> { w with wrap_remove = w.wrap_remove @ c }
++    ) OpamFile.Wrappers.empty
++    ((if sandboxing then sandbox_wrappers else []) @ ape_wrappers)
+ 
+ let bwrap_cmd = "bwrap"
+ let bwrap_filter = linux_filter
+@@ -144,6 +149,7 @@ let required_packages_for_cygwin =
+ let init_scripts () = [
+   ("sandbox.sh", OpamScript.bwrap), Some bwrap_filter;
+   ("sandbox.sh", OpamScript.sandbox_exec), Some macos_filter;
++  ("ape.rc", OpamScript.ape_rc), Some plan9_filter;
+ ]
+ 
+ module I = OpamFile.InitConfig
+diff --git a/src/core/opamProcess.ml b/src/core/opamProcess.ml
+index b976f81..08c197e 100644
+--- a/src/core/opamProcess.ml
++++ b/src/core/opamProcess.ml
+@@ -612,11 +612,14 @@ let set_verbose_f, print_verbose_f, isset_verbose_f, stop_verbose_f =
+        This will fall back to buffered output. *)
+     if Sys.win32 then () else
+     let files = OpamStd.List.sort_nodup compare files in
+-    let ics =
+-      List.map
+-        (open_in_gen [Open_nonblock;Open_rdonly;Open_text;Open_creat] 0o600)
+-        files
++    let flags = [Open_rdonly;Open_text;Open_creat] in
++    let flags =
++      (* Plan 9: reads of a file opened so fail (EAGAIN) until a process that
++         copies it has data; the files are on disk, reads do not block *)
++      if OpamStd.Sys.os () = OpamStd.Sys.Plan9 then flags
++      else Open_nonblock :: flags
+     in
++    let ics = List.map (open_in_gen flags 0o600) files in
+     let f () =
+       List.iter (fun ic ->
+           try while true do verbose_print_out (input_line ic) done
+diff --git a/src/core/opamSystem.ml b/src/core/opamSystem.ml
+index b39b142..21e3236 100644
+--- a/src/core/opamSystem.ml
++++ b/src/core/opamSystem.ml
+@@ -149,8 +149,32 @@ let win32_unlink fn =
+       Unix.unlink fn
+     with _ -> raise e)
+ 
++type actual_lock_flag = [ `Lock_read | `Lock_write ]
++type lock_flag = [ `Lock_none | actual_lock_flag ]
++
++type lock = {
++  mutable fd: Unix.file_descr option;
++  file: string;
++  mutable kind: lock_flag;
++}
++
++let locks : (Unix.file_descr, lock) Hashtbl.t = Hashtbl.create 16
++
++(* Plan 9: a file removed while it is open keeps an entry in its directory until it is
++   closed, and the directory is not empty. So a lock of ours is closed before its
++   file is removed (a switch's, with the switch). *)
++let close_lock_of file =
++  Hashtbl.fold (fun fd lock acc -> if lock.file = file then (fd, lock) :: acc else acc)
++    locks []
++  |> List.iter (fun (fd, lock) ->
++      Hashtbl.remove locks fd;
++      Unix.close fd;
++      lock.fd <- None;
++      lock.kind <- `Lock_none)
++
+ let remove_file_t ?(with_log=true) file =
+   try
++    if OpamStd.Sys.os () = OpamStd.Sys.Plan9 then close_lock_of file;
+     log ~level:(log_for_file_management with_log) "rm %s" file;
+     if Sys.win32 then
+       win32_unlink file
+@@ -950,7 +974,7 @@ module Tar = struct
+           match OpamStd.Sys.os () with
+           | OpamStd.Sys.Plan9 ->
+             (* tar(1) has no -C, and takes the compression from the file's
+-               extension (gzip without one) *)
++               extension or, without one, its first bytes *)
+             let file =
+               if Filename.is_relative file
+               then Filename.concat (Sys.getcwd ()) file else file
+@@ -1100,15 +1124,6 @@ let link src dst =
+     fallback ()
+   )
+ 
+-type actual_lock_flag = [ `Lock_read | `Lock_write ]
+-type lock_flag = [ `Lock_none | actual_lock_flag ]
+-
+-type lock = {
+-  mutable fd: Unix.file_descr option;
+-  file: string;
+-  mutable kind: lock_flag;
+-}
+-
+ exception Locked
+ 
+ let unix_lock_op ~dontblock = function
+@@ -1124,8 +1139,6 @@ let string_of_lock_kind = function
+   | `Lock_read -> "read"
+   | `Lock_write -> "write"
+ 
+-let locks = Hashtbl.create 16
+-
+ let release_all_locks () =
+   Hashtbl.iter (fun fd _ -> Unix.close fd) locks;
+   Hashtbl.clear locks
+@@ -1147,12 +1160,14 @@ let rec flock_update
+   | (`Lock_read | `Lock_write), { fd = None; kind = `Lock_none; file } ->
+     let new_lock = flock flag ~dontblock file in
+     lock.kind <- (flag :> lock_flag);
+-    lock.fd <- new_lock.fd
++    lock.fd <- new_lock.fd;
++    Option.iter (fun fd -> Hashtbl.replace locks fd lock) lock.fd
+   | `Lock_write, { fd = Some fd; file; kind = `Lock_read } ->
+     Unix.close fd; (* fd needs read-write reopen *)
+     let new_lock = flock flag ~dontblock file in
+     lock.kind <- (flag :> lock_flag);
+-    lock.fd <- new_lock.fd
++    lock.fd <- new_lock.fd;
++    Option.iter (fun fd -> Hashtbl.replace locks fd lock) lock.fd
+   | (`Lock_read | `Lock_write) as flag, { fd = Some fd; file; kind } ->
+     (* Write locks are not recursive on Windows, so only call lockf if necessary *)
+     if kind <> flag then
+@@ -1189,8 +1204,8 @@ and flock: 'a. ([< lock_flag ] as 'a) -> ?dontblock:bool -> string -> lock =
+     mkdir (Filename.dirname file);
+     let rdflag = if (flag :> lock_flag) = `Lock_write then Unix.O_RDWR else Unix.O_RDONLY in
+     let fd = Unix.openfile file Unix.([O_CREAT; O_CLOEXEC; O_SHARE_DELETE; rdflag]) 0o666 in
+-    Hashtbl.add locks fd ();
+     let lock = { fd = Some fd; file; kind = `Lock_none } in
++    Hashtbl.add locks fd lock;
+     flock_update flag ?dontblock lock;
+     lock
+ 
+diff --git a/src/state/dune b/src/state/dune
+index 3f4338b..e40d00c 100644
+--- a/src/state/dune
++++ b/src/state/dune
+@@ -13,7 +13,7 @@
+ 
+ (rule
+   (targets opamScript.ml)
+-  (deps    ../../shell/crunch.ml (glob_files shellscripts/*.*sh))
++  (deps    ../../shell/crunch.ml (glob_files shellscripts/*.*sh) (glob_files shellscripts/*.rc))
+   (action  (with-stdout-to %{targets} (run ocaml %{deps}))))
+ 
+ ; Embedded Cygwin mechanism (done in the configure script on Windows if requested)
+diff --git a/src/state/opamScript.mli b/src/state/opamScript.mli
+index 8bfe74d..9ae39c0 100644
+--- a/src/state/opamScript.mli
++++ b/src/state/opamScript.mli
+@@ -16,6 +16,7 @@ val complete_zsh : string
+ val prompt : string
+ val bwrap : string
+ val sandbox_exec : string
++val ape_rc : string
+ val env_hook : string
+ val env_hook_zsh : string
+ val env_hook_csh : string
+diff --git a/src/state/shellscripts/ape.rc b/src/state/shellscripts/ape.rc
+new file mode 100644
+index 0000000..9cba6e9
+--- /dev/null
++++ b/src/state/shellscripts/ape.rc
+@@ -0,0 +1,12 @@
++#!/bin/rc
++# The commands packages build, install and remove with run in APE's name space, as
++# ape/psh makes it: their configures and Makefiles expect /bin/sh and POSIX's sed,
++# make, tar, ... under these names. opam itself stays outside: it takes 9front's.
++rfork en
++bind -b /rc/bin/ape /bin
++bind -b /$cputype/bin/ape /bin
++for(d in gnu ocaml)
++	if(test -d /$cputype/$d/bin)
++		bind -b /$cputype/$d/bin /bin
++path=`:{echo -n $PATH}
++exec $*

@@ -9,6 +9,7 @@
 #   bin/ocamllex, bin/ocamlyacc
 #                              the lexer and parser generators (ocamllex: build.sh
 #                              native; ocamlyacc: the cross stage's)
+#   bin/ocamlc.opt, ...        rc scripts that start the program without .opt
 #   bin/ocamlrun               the bytecode runtime (the cross stage's)
 #   bin/dune                   dune, the build system (build.sh dune)
 #   bin/opam                   opam, the package manager (build.sh opam; installed
@@ -56,6 +57,12 @@ cp "$B/native/bin/ocaml" "$D/bin/ocaml"
 "$STRIP" -o "$D/bin/ocamlyacc" "$ocamlyacc"
 "$STRIP" -o "$D/bin/ocamlrun" "$ocamlrun"
 "$STRIP" -o "$D/bin/dune" "$B/dune/bin/dune"
+# the names packages' Makefiles use for the native ones (links on other systems, which
+# Plan 9 has not)
+for t in ocamlopt ocamlc ocamldep ocamlobjinfo ocamllex; do
+	printf '#!/bin/rc\nexec /%s/ocaml/bin/%s $*\n' "$A" "$t" > "$D/bin/$t.opt"
+	chmod 755 "$D/bin/$t.opt"
+done
 # opam when it is built (build.sh opam); skipped otherwise, so an
 # install before that stage still succeeds
 opam=
@@ -64,6 +71,8 @@ if [ -x "$B/opam/bin/opam" ]; then
 	opam=1
 fi
 cp -r "$B/cross/lib/ocaml" "$D/lib/ocaml"
+# what packages read of the configuration: the place on 9space, not the build machine's
+sed -i "s|$B/cross|/$A/ocaml|g" "$D/lib/ocaml/Makefile.config"
 version=$(head -1 "$TOP/ocaml/VERSION")
 port=$(cd "$TOP/ocaml" && git log -1 --format='%h %cd' --date=short)
 sed "s/@objtype@/$A/g; s/@version@/$version/; s/@port@/$port/" > "$D/README" <<'R'

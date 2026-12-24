@@ -335,8 +335,8 @@ since Part 8.
 version, init --bare, repo list, list, an empty switch, install, the installed file.
 
 Limits: HTTP repositories only (local ones need rsync; git, hg and darcs theirs), no
-depexts, no sandbox. Packages whose build runs make or a configure script are not tried,
-nor is a compiler from the repository: its packages build OCaml from its own release.
+depexts, no sandbox. A compiler from the repository is not tried: its packages build
+OCaml from its own release. Real packages: Part 9.
 
 ## Part 8 (2026-12-23): arm64 and riscv64
 
@@ -358,6 +358,60 @@ nor is a compiler from the repository: its packages build OCaml from its own rel
   ld crashed on them (arm64, riscv64: menhir's link, a null symbol name in
   `_bfd_elf_archive_symbol_lookup`, the cross ld on Linux too; amd64 linked). The tests
   bind before now, as the README of the install tree always said.
+  The crash itself is fixed in toolchain/gcc's ld (its NOTES.md, the same day).
 - **386**: no port (the user's decision, 2026-12-23). Tried: bytecode only, OCaml 5 has
   no native code for 32 bits; the compiler and dune ran, opam did not (a constant that
   does not fit 31 bits).
+
+## Part 9 (2026-12-23): opam with real packages
+
+The packages of opam.ocaml.org in the amd64 guest, a switch with the installed compiler
+(`ocaml-system`). What it took, by cause:
+
+- **dune's packages** need this port's patches: `scripts/opam-overlay.sh` makes a
+  repository of them, which goes before opam.ocaml.org's. Its bundled blake3 chose C
+  code without the SIMD parts it then linked for; on plan9 it takes the Unix assembly,
+  as the bootstrap does (patches/dune 0012).
+- **ape.rc**: opam runs packages' commands through a hook on Plan 9
+  (`wrap-build-commands` and so on, where Linux has its sandbox; also with
+  `--disable-sandboxing`): APE's name space, as ape/psh makes it, so that `/bin/sh`,
+  `sed`, `make` are POSIX's. opam itself stays outside, it wants 9front's tar.
+- **bytecode programs did not start**: ocamlc wrote the build machine's path of ocamlrun
+  into them (`#!/home/...`); `bake.sh` had only run them as `ocamlrun prog`. The cross
+  stage sets TARGET_BINDIR and TARGET_LIBDIR now and `--disable-suffixing` (ocamlrun, not
+  ocamlrun-a106); `Makefile.config` is installed with 9space's paths.
+- **opam**: a lock file is closed before it is removed (Plan 9 keeps an open removed
+  file's directory from going: "Directory not empty" when a switch was removed); the
+  verbose log is read without O_NONBLOCK. `Unix.has_symlink` is false.
+- **the tree** (its MEMORY.md, the same day): APE's make (-C, -j, include by a rule,
+  `$(X:.a=.b)`, `$<`), sed -i, cut, tr, install, ls (ocamlfind's configure and Makefile
+  need them as POSIX has them); tar and ocaml-tar's checksums; ext4srv
+  lost directory entries while a directory changed, and left a directory's mtime as it was
+  when entries came or went (dune did not see newly installed libraries); Unix sockets with equal base names
+  shared one /srv file, so all dunes met at one.
+
+- **GNU make** (toolchain/gcc, `/$objtype/gnu/bin/make`): cmdliner, ocamlbuild and others
+  use `$(shell)`, `ifeq`, `+=`; ape.rc puts it before APE's.
+- **`ocaml` started by the path** did not find its bytecode ("unable to open file
+  'ocaml'"): `caml_executable_name` asks `/proc/<pid>/text` for the program's file now
+  (fd2path(2)). `ocamlc.opt` and the other `.opt` names are rc scripts.
+- **gcc** predefines `_DEFAULT_SOURCE` as glibc and musl do, for `<stdlib.h>`'s `alloca`
+  (lwt). clang does not yet.
+- **`ocamlopt -pack`** (ocamlbuild) called `x86_64-pc-plan9-ld`, a name 9space does not
+  have: `PARTIALLD` is `$T-gcc -r -nostdlib` now, the same name on both sides.
+- **lwt**: APE lacked getgrnam_r, getgrgid_r and O_NOFOLLOW, and `<sys/un.h>` had no
+  guard (tree). mincore and multicast options do not exist: `patches/packages/lwt.6.1.4`,
+  the functions raise Lwt_unix.Not_available.
+
+`tests/opam-real.sh` repeats it from an empty disk (40 minutes, a network): all green on
+amd64 (2026-12-23) and riscv64 (2026-12-24; emulated, four hours).
+
+**arm64 is open** (2026-12-24): dune's bootstrap failed five times out of five in the
+emulated guest with 6 processors and 3 GB. gcc's driver faulted three times (twice at the
+same pc, reading a `va_arg` for `%s`), ocamlopt once, gas once refused a relocation:
+wrong values, not a missing function. 1200 gcc runs, 500 with 704 MB and 480 of ocamlopt,
+all on 6 processors, were clean. The other arm64 tests run with one processor
+(toolchain/rust's guest.sh). cmdliner and ocamlbuild, which do not need dune, install.
+The likely cause is the kernel's: arm64's `spllo` did not return the old level, system calls
+ended with interrupts on, and a process could go on with another's FP registers (gcc copies
+a `va_list` through them). The fix (tree) is being tested.
