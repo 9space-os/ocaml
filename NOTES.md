@@ -406,12 +406,8 @@ The packages of opam.ocaml.org in the amd64 guest, a switch with the installed c
 `tests/opam-real.sh` repeats it from an empty disk (40 minutes, a network): all green on
 amd64 (2026-12-23) and riscv64 (2026-12-24; emulated, four hours).
 
-**arm64 is open** (2026-12-24): dune's bootstrap failed five times out of five in the
-emulated guest with 6 processors and 3 GB. gcc's driver faulted three times (twice at the
-same pc, reading a `va_arg` for `%s`), ocamlopt once, gas once refused a relocation:
-wrong values, not a missing function. 1200 gcc runs, 500 with 704 MB and 480 of ocamlopt,
-all on 6 processors, were clean. The other arm64 tests run with one processor
-(toolchain/rust's guest.sh). cmdliner and ocamlbuild, which do not need dune, install.
-The likely cause is the kernel's: arm64's `spllo` did not return the old level, system calls
-ended with interrupts on, and a process could go on with another's FP registers (gcc copies
-a `va_list` through them). The fix (tree) is being tested.
+**arm64** (green 2026-12-24, 3 h 20 emulated) needed a kernel fix: dune's bootstrap failed
+every time in the guest with 6 processors, gcc, ocamlopt and gas with wrong values.
+arm64's `spllo` did not return the old level, system calls ended with interrupts on, and a
+process could go on with another's FP registers (gcc copies a `va_list` through them).
+Fixed in the tree. The other arm64 tests run with one processor (toolchain/rust's guest.sh).
