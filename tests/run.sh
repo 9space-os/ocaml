@@ -25,7 +25,7 @@ names=("$@")
 # the libraries a program uses
 libs() {
 	case $1 in
-	signals|unixlib) echo "-I +unix unix.$2" ;;
+	signals|sigwait|unixlib) echo "-I +unix unix.$2" ;;
 	threadslib) echo "-I +unix unix.$2 -I +threads threads.$2" ;;
 	strlib) echo "-I +str str.$2" ;;
 	esac

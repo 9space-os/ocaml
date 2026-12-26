@@ -58,9 +58,8 @@ on 9space (the compiler itself cross-compiled) is Part 2.
   `_sock_newrock`: socket, accept, socketpair), `fstat` says `S_IFSOCK` for them.
 - `suseconds_t`; `TCIFLUSH` & co. and `tcsendbreak` declared (APE's termios
   functions say ENOTTY, as before); `inet_ntop`'s source `const`.
-- `sigwait` is declared and says ENOSYS: APE keeps no pending signals
-  (`sigsuspend`, `sigpending` are stubs of 9front's too). Real signal masks are an
-  open task (dist/docs/open.md); until then `Unix.sigwait` raises.
+- `sigwait` said ENOSYS until 2026-12-26; APE has signal masks and pending signals since,
+  and `Unix.sigwait`, `sigpending` work (`tests/prog/sigwait.ml`).
 - **-u main** (toolchain/gcc `plan9.h`, clang's `Plan9.cpp`): `main` in an archive
   (ocamlrun's is in `libcamlrun.a`) was never linked: the only reference, libgcc's
   `__wrap_main`, comes after every archive. `-u main` (with the start files) does
@@ -180,7 +179,6 @@ tells an unavailable signal from a real system error.
 - dune and opam native (the compiler set is complete; the bootstrap is next).
 - arm64 and riscv64: the steps are there, not yet built or verified (amd64 is).
 - 386: bytecode only, no port.
-- `Unix.sigwait` raises: APE keeps no pending signals.
 
 ## Part 4 (2026-12-22): dune
 
